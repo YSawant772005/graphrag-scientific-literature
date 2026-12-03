@@ -61,7 +61,7 @@ class FakeSession:
                 "options": {
                     "indexConfig": {
                         "vector.dimensions": 384,
-                        "vector.similarity_function": "cosine",
+                        "vector.similarity_function": "COSINE",
                     }
                 },
             }
@@ -231,7 +231,7 @@ def test_vector_index_rejects_mismatched_online_index() -> None:
         "options": {
             "indexConfig": {
                 "vector.dimensions": 768,
-                "vector.similarity_function": "cosine",
+                "vector.similarity_function": "COSINE",
             }
         },
     }
@@ -272,16 +272,13 @@ def test_gds_knn_converts_normalized_cosine_and_batches_unique_edges() -> None:
             "source_id": "pmid:1:semantic:0000",
             "target_id": "pmid:2:semantic:0000",
             "cosine_similarity": 0.9,
+            "candidate_directions": 2,
         },
         {
             "source_id": "pmid:1:semantic:0000",
             "target_id": "pmid:3:semantic:0000",
             "cosine_similarity": 0.85,
-        },
-        {
-            "source_id": "pmid:2:semantic:0000",
-            "target_id": "pmid:2:semantic:0000",
-            "cosine_similarity": 0.99,
+            "candidate_directions": 2,
         },
     ]
 
@@ -293,9 +290,31 @@ def test_gds_knn_converts_normalized_cosine_and_batches_unique_edges() -> None:
         random_seed=42,
     )
 
-    assert stats == {"relationships": 1, "write_batches": 1, "candidate_limit_per_chunk": 3}
+    assert stats == {
+        "relationships": 1,
+        "write_batches": 1,
+        "candidate_limit_per_chunk": 3,
+        "knn_neighbor_candidates": 4,
+        "unique_candidate_pairs": 2,
+        "qualifying_unique_pairs": 1,
+    }
     queries = [query for query, _ in driver.session_instance.queries]
     knn_query = next(query for query in queries if "gds.knn.stream" in query)
     assert "2.0 * similarity - 1.0" in knn_query
-    assert "cosine_similarity > $threshold" in knn_query
+    assert "count(*) AS candidate_directions" in knn_query
     assert any("gds.graph.drop" in query for query in queries)
+
+
+def test_gds_seed_requires_single_concurrency() -> None:
+    store, driver = _store()
+
+    with pytest.raises(ValueError, match="requires concurrency=1"):
+        store.create_semantic_similarity_relationships(
+            expected_chunk_count=3,
+            batch_size=10,
+            top_k=2,
+            concurrency=2,
+            random_seed=42,
+        )
+
+    assert not any("gds.knn.stream" in query for query, _ in driver.session_instance.queries)

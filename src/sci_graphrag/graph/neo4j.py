@@ -274,7 +274,7 @@ class Neo4jGraphStore:
                         or "Chunk" not in index.get("labelsOrTypes", [])
                         or "embedding" not in index.get("properties", [])
                         or dimensions != self.settings.embedding_dimension
-                        or similarity != self.settings.similarity_function
+                        or str(similarity).lower() != self.settings.similarity_function
                     ):
                         raise Neo4jConnectionError(
                             "The configured vector index is ONLINE but does not match the "
@@ -304,10 +304,13 @@ class Neo4jGraphStore:
         """Create bounded cosine-neighbor edges via Neo4j GDS kNN.
 
         GDS normalizes cosine from [-1, 1] to [0, 1]. Scores are converted back
-        before applying the project's raw-cosine threshold.
+        before applying the project's raw-cosine threshold. GDS requires
+        concurrency=1 when a random seed is supplied.
         """
         if min(batch_size, top_k, concurrency) <= 0:
             raise ValueError("batch_size, top_k, and concurrency must be positive")
+        if concurrency != 1:
+            raise ValueError("GDS kNN requires concurrency=1 when random_seed is set.")
 
         graph_name = f"phase2_chunks_{uuid.uuid4().hex}"
         projection_query = """
@@ -329,20 +332,26 @@ class Neo4jGraphStore:
         YIELD node1, node2, similarity
         WITH gds.util.asNode(node1) AS left,
              gds.util.asNode(node2) AS right,
-             2.0 * similarity - 1.0 AS cosine_similarity
+             2.0 * similarity - 1.0 AS raw_cosine
         WHERE left.chunk_id <> right.chunk_id
-          AND cosine_similarity > $threshold
         WITH CASE WHEN left.chunk_id < right.chunk_id THEN left ELSE right END AS source,
              CASE WHEN left.chunk_id < right.chunk_id THEN right ELSE left END AS target,
-             max(cosine_similarity) AS cosine_similarity
+             raw_cosine
+        WITH source, target,
+             max(raw_cosine) AS cosine_similarity,
+             count(*) AS candidate_directions
         RETURN source.chunk_id AS source_id,
                target.chunk_id AS target_id,
-               cosine_similarity
+               cosine_similarity,
+               candidate_directions
         """
         drop_query = "CALL gds.graph.drop($graph_name, false) YIELD graphName RETURN graphName"
         projection_created = False
         relationship_count = 0
         batch_count = 0
+        knn_neighbor_candidates = 0
+        unique_candidate_pairs = 0
+        qualifying_unique_pairs = 0
         pending: list[dict[str, Any]] = []
 
         try:
@@ -363,14 +372,19 @@ class Neo4jGraphStore:
                     "top_k": top_k,
                     "random_seed": random_seed,
                     "concurrency": concurrency,
-                    "threshold": self.settings.similarity_threshold,
                 }
                 for record in session.run(knn_query, parameters):
                     edge = record.data()
-                    if edge["source_id"] == edge["target_id"]:
-                        continue
+                    candidate_directions = int(edge["candidate_directions"])
+                    if candidate_directions < 1:
+                        raise GraphValidationError(
+                            "GDS returned a candidate pair without any neighbor directions."
+                        )
+                    knn_neighbor_candidates += candidate_directions
+                    unique_candidate_pairs += 1
                     if float(edge["cosine_similarity"]) <= self.settings.similarity_threshold:
                         continue
+                    qualifying_unique_pairs += 1
                     pending.append(edge)
                     if len(pending) >= batch_size:
                         relationship_count += self._write_semantic_batch(pending)
@@ -394,6 +408,9 @@ class Neo4jGraphStore:
             "relationships": relationship_count,
             "write_batches": batch_count,
             "candidate_limit_per_chunk": top_k,
+            "knn_neighbor_candidates": knn_neighbor_candidates,
+            "unique_candidate_pairs": unique_candidate_pairs,
+            "qualifying_unique_pairs": qualifying_unique_pairs,
         }
 
     def graph_counts(self) -> dict[str, int]:

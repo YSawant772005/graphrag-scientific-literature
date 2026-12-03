@@ -32,6 +32,7 @@ def test_default_settings_load() -> None:
     assert settings.graph.embedding_dimension == 384
     assert settings.graph.similarity_threshold == 0.85
     assert settings.graph.similarity_top_k == 20
+    assert settings.graph.similarity_concurrency == 1
 
 
 def test_default_directories_are_derived_from_project_root() -> None:
@@ -85,6 +86,19 @@ def test_standard_secret_aliases_are_supported(monkeypatch: pytest.MonkeyPatch) 
     assert settings.llm.api_key.get_secret_value() == "openai-test-key"
     assert isinstance(settings.graph.password, SecretStr)
     assert settings.graph.password.get_secret_value() == "neo4j-test-password"
+
+
+def test_neo4j_password_alias_is_loaded_from_dotenv(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NEO4J_PASSWORD", raising=False)
+    (tmp_path / ".env").write_text("NEO4J_PASSWORD=local-test-password\n", encoding="utf-8")
+
+    settings = reload_settings()
+
+    assert settings.graph.password.get_secret_value() == "local-test-password"
 
 
 def test_secrets_are_masked_in_representations(monkeypatch: pytest.MonkeyPatch) -> None:

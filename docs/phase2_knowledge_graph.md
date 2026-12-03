@@ -69,7 +69,7 @@ The Python driver uses `GRAPHRAG_GRAPH__URI`, `GRAPHRAG_GRAPH__USER`,
 - `GRAPHRAG_GRAPH__ENTITY_EXTRACTION_BATCH_SIZE` (default 64)
 - `GRAPHRAG_GRAPH__SIMILARITY_THRESHOLD` (default 0.85)
 - `GRAPHRAG_GRAPH__SIMILARITY_TOP_K` (default 20 neighbors per Chunk)
-- `GRAPHRAG_GRAPH__SIMILARITY_CONCURRENCY` (default 4)
+- `GRAPHRAG_GRAPH__SIMILARITY_CONCURRENCY` (default 1; GDS requires 1 when using a seed)
 - `GRAPHRAG_GRAPH__VECTOR_INDEX_WAIT_SECONDS` (default 60)
 
 Run Phase 2 only after Phase 1 artifacts and Neo4j are available:
@@ -101,8 +101,27 @@ The default `topK=20` bounds candidate links to each chunk's nearest neighbors. 
 the graph is a bounded approximate neighbor graph: a qualifying pair outside the returned
 top-K candidates is not guaranteed to be represented. Raising top-K can increase recall,
 edge count, memory use, and GDS runtime; it does not change the similarity threshold.
-The actual persisted relationship count and run duration are recorded in the graph
-manifest. Estimate GDS memory for the configured corpus before increasing top-K.
+GDS only permits `randomSeed` with `concurrency=1`, so Phase 2 defaults to single-threaded
+kNN to preserve seeded behavior.
+The graph manifest records the directed neighbor candidates emitted by kNN, the number of
+unique undirected candidate pairs after canonicalization, and the number of unique pairs
+above the threshold. These candidate counts describe kNN's emitted neighbor set, not every
+internal similarity comparison performed by the approximate algorithm. The actual
+persisted relationship count and run duration are also recorded. Estimate GDS memory for
+the configured corpus before increasing top-K.
+
+### Measured Phase 2 run
+
+For the 2026-12-03 build, GDS emitted 673,660 directed neighbor candidates, which collapsed
+to 509,902 unique undirected pairs; 9,589 pairs exceeded the strict 0.85 raw-cosine
+threshold and were persisted.
+
+An exact cosine check on a deterministic 500-chunk reservoir sample (seed 42, paired
+semantic JSONL row order) compared all 124,750 unordered pairs. Five pairs exceeded 0.85
+under exact cosine; two were present in the GDS graph, giving 40% recall and 100% precision
+for this sample. The sample is small and contains only five qualifying pairs, so this is a
+diagnostic observation, not a corpus-wide recall estimate. It confirms that top-K pruning
+can miss qualifying pairs and that the graph must not be described as exhaustive.
 
 ## Inspecting the graph
 

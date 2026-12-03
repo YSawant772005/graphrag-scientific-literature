@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from dotenv import dotenv_values
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -28,6 +29,8 @@ def _default_project_root() -> Path:
 
 def _secret_from_env(name: str) -> SecretStr | None:
     value = os.getenv(name)
+    if not value:
+        value = dotenv_values(".env").get(name)
     return SecretStr(value) if value else None
 
 
@@ -146,7 +149,7 @@ class GraphSettings(BaseModel):
     similarity_function: Literal["cosine"] = "cosine"
     similarity_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
     similarity_top_k: int = Field(default=20, gt=0)
-    similarity_concurrency: int = Field(default=4, gt=0)
+    similarity_concurrency: int = Field(default=1, gt=0)
     similarity_random_seed: int = 42
     batch_size: int = Field(default=500, gt=0)
     entity_extraction_batch_size: int = Field(default=64, gt=0)
@@ -228,8 +231,7 @@ class Settings(BaseSettings):
     def validate_consistency(self) -> Settings:
         if self.embedding.dimension != SUPPORTED_EMBEDDING_DIMENSION:
             raise ValueError(
-                f"embedding.dimension must be {SUPPORTED_EMBEDDING_DIMENSION} for "
-                "all-MiniLM-L6-v2"
+                f"embedding.dimension must be {SUPPORTED_EMBEDDING_DIMENSION} for all-MiniLM-L6-v2"
             )
         if self.graph.embedding_dimension != self.embedding.dimension:
             raise ValueError("graph.embedding_dimension must match embedding.dimension")

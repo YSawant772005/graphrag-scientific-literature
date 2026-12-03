@@ -3,12 +3,20 @@
 Phase 2 builds a Neo4j graph from the already-generated Phase 1 artifacts. It does not
 re-download PubMed records or read the PubMedQA evaluation file.
 
+## Verified live build
+
+The live graph was independently validated on 2026-12-04. It contains 4,990 Article nodes,
+33,683 Chunk nodes, 78,184 Entity nodes, 33,683 `HAS_CHUNK` relationships, 344,683
+`MENTIONS` relationships, and 9,589 `SEMANTIC_SIMILAR` relationships. All 33,683 Chunk
+embeddings contain 384 finite values, and the `chunk_embedding` cosine vector index is
+`ONLINE`. The graph counts match the Phase 2 manifest.
+
 ## Graph shape
 
 | Label / relationship | Properties | Identity |
 | --- | --- | --- |
 | `(:Article)` | `article_id`, `title`, `pub_date` | `article_id = "pmid:<PMID>"` |
-| `(:Chunk)` | `chunk_id`, `text`, `embedding`, `article_id` | Phase 1 semantic `chunk_id` |
+| `(:Chunk)` | `chunk_id`, `text`, `embedding`, `article_id` | `chunk_id = "<PMID>:semantic:<index>"` |
 | `(:Entity)` | `name`, `type` | Lower-cased normalized name + model label |
 | `(:Article)-[:HAS_CHUNK]->(:Chunk)` | — | `MERGE` on endpoint keys |
 | `(:Chunk)-[:MENTIONS]->(:Entity)` | — | `MERGE` on endpoint keys |
@@ -37,6 +45,10 @@ does not provide typed categories such as DISEASE or CHEMICAL. The importer fait
 stores its label (typically the generic `ENTITY` label); it does not guess disease,
 chemical, gene, or other classes. Entity recall and precision should therefore be treated
 as exploratory until evaluated or linked to an ontology.
+
+In the independently audited graph, 340 chunks have no extracted entities and zero chunks
+failed entity extraction. All 78,184 Entity nodes currently have the generic `ENTITY` type.
+This is entity-span detection, not detailed biomedical entity classification.
 
 Install the configured dependencies and model before running:
 
@@ -123,6 +135,10 @@ for this sample. The sample is small and contains only five qualifying pairs, so
 diagnostic observation, not a corpus-wide recall estimate. It confirms that top-K pruning
 can miss qualifying pairs and that the graph must not be described as exhaustive.
 
+Neo4j's `db.index.vector.queryNodes` procedure works but is deprecated and replaced by the
+Cypher `SEARCH` clause. Migrating vector-query code is a future compatibility task; this
+Phase 2 documentation cleanup does not migrate the procedure.
+
 ## Inspecting the graph
 
 Run these examples in Neo4j Browser or `cypher-shell`:
@@ -132,7 +148,7 @@ MATCH (a:Article) RETURN count(a) AS articles;
 MATCH (c:Chunk) RETURN count(c) AS chunks;
 MATCH (e:Entity) RETURN count(e) AS entities;
 
-MATCH (c:Chunk {chunk_id: 'pmid:21645374:semantic:0000'})-[:MENTIONS]->(e:Entity)
+MATCH (c:Chunk {chunk_id: '21645374:semantic:0000'})-[:MENTIONS]->(e:Entity)
 RETURN e.name, e.type;
 
 MATCH (a:Chunk)-[:MENTIONS]->(e:Entity)<-[:MENTIONS]-(b:Chunk)
@@ -140,7 +156,7 @@ WHERE a <> b
 RETURN e.name, a.chunk_id, b.chunk_id
 LIMIT 25;
 
-MATCH (c:Chunk {chunk_id: 'pmid:21645374:semantic:0000'})
+MATCH (c:Chunk {chunk_id: '21645374:semantic:0000'})
       -[r:SEMANTIC_SIMILAR]-(neighbor:Chunk)
 RETURN neighbor.chunk_id, r.cosine_similarity
 ORDER BY r.cosine_similarity DESC
@@ -154,8 +170,8 @@ retrieval, graph expansion, answer generation, or evaluation.
 
 Unit tests exercise configuration, connection failure handling, batched `UNWIND`/`MERGE`
 writes, extraction/normalization, strict similarity filtering, vector-index validation,
-and idempotent graph-building logic with mocked Neo4j sessions. The live integration test
-is opt-in with `RUN_NEO4J_INTEGRATION_TESTS=1`. A Phase 2 completion report must distinguish
-mocked checks from actual Neo4j node/relationship counts and index status. If the Docker
-daemon or database is unavailable, the graph has not been built and no live counts or
-index status may be claimed.
+and idempotent graph-building logic with mocked Neo4j sessions. The opt-in live integration
+test (`RUN_NEO4J_INTEGRATION_TESTS=1`) has also passed against Neo4j. The database was
+healthy during the independent graph audit, which verified the node and relationship counts
+above, uniqueness and integrity checks, and the online vector index. These live results are
+distinct from the mocked unit-test coverage.

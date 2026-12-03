@@ -82,7 +82,7 @@ class FakeGraphStore:
     ) -> Mapping[str, int]:
         assert expected_chunk_count == len(self.chunks)
         assert batch_size > 0 and top_k > 0 and concurrency > 0
-        self.similar.add(("pmid:1:semantic:0000", "pmid:2:semantic:0000"))
+        self.similar.add(("1:semantic:0000", "2:semantic:0000"))
         return {
             "relationships": 1,
             "write_batches": 1,
@@ -115,7 +115,7 @@ def _write_phase1_inputs(data_dir: Path, *, bad_embedding: bool = False) -> None
     ]
     chunks = [
         {
-            "chunk_id": f"pmid:{pmid}:semantic:{index:04d}",
+            "chunk_id": f"{pmid}:semantic:{index:04d}",
             "article_id": str(pmid),
             "strategy": "semantic",
             "text": text,

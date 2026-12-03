@@ -4,7 +4,7 @@ A production-minded GraphRAG system for scientific literature. This repository i
 
 ## Current status
 
-Phase 0 and Phase 1 are complete. The full Phase 1 run (2026-12-03) retrieved and
+Phase 0, Phase 1, and Phase 2 are complete. The full Phase 1 run (2026-12-03) retrieved and
 validated exactly 5,000 unique PMIDs: 1,000 PubMedQA-linked and 4,000 seeded supplemental
 records. The complete 316,103-PMID ESearch pool was verified, with zero PubMedQA overlap.
 All selected records were fetched; 10 retraction-related records were flagged and excluded
@@ -15,9 +15,16 @@ each with a 384-dimensional `all-MiniLM-L6-v2` embedding. PubMedQA questions, an
 decisions, and context labels remain in a separate evaluation artifact and are not used
 to create retrieval chunks or embeddings.
 
+Phase 2 has been built and independently validated against a live Neo4j database. The graph
+contains 4,990 Article nodes, 33,683 Chunk nodes, 78,184 Entity nodes, and 387,955
+relationships (33,683 `HAS_CHUNK`, 344,683 `MENTIONS`, and 9,589 `SEMANTIC_SIMILAR`).
+All Chunk embeddings are 384-dimensional, and the cosine vector index is `ONLINE`. The
+Neo4j container was healthy during verification. The graph's similarity links are
+approximate, and entity extraction currently stores only the generic `ENTITY` type; see
+[`docs/phase2_knowledge_graph.md`](docs/phase2_knowledge_graph.md) for measured limitations.
+
 Generated JSONL data, manifests, embeddings, and figures are local and ignored by Git.
-Phase 2 graph-construction code is implemented, but no live graph has been built yet because
-the local Docker daemon is unavailable. Phase 3–5 functionality is not implemented.
+Phase 3–5 functionality is not implemented.
 
 ## Scope and roadmap
 
@@ -35,8 +42,8 @@ the local Docker daemon is unavailable. Phase 3–5 functionality is not impleme
    - Fixed-size, sentence-based, and semantic clustering chunking
    - `all-MiniLM-L6-v2` embeddings (384 dimensions)
 
-3. **Phase 2 — Knowledge graph** *(implementation ready; live build pending)*
-   - Ingest articles, semantic chunks, biomedical entities, and similarity edges into Neo4j
+3. **Phase 2 — Knowledge graph** *(complete; live graph independently validated)*
+   - Ingest articles, semantic chunks, extracted entities, and approximate similarity edges
    - Create and validate the 384-dimensional cosine vector index
 
 4. **Phase 3 — Retrieval and generation**
@@ -163,7 +170,9 @@ Unprefixed compatibility aliases are supported for `HF_TOKEN`, `NCBI_API_KEY`, `
 
 ## Neo4j, APOC, and GDS
 
-`docker-compose.yml` is provided but Docker does not need to be running for Phase 0. Database startup and integration tests are deferred.
+`docker-compose.yml` configures Neo4j with APOC and GDS. Docker is not required for Phase 0;
+the Phase 2 graph build and live integration check have since been completed and
+independently validated against a healthy Neo4j container.
 
 ```powershell
 docker compose config

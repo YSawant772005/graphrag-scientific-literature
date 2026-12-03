@@ -163,7 +163,7 @@ def test_schema_and_node_writes_use_unwind_merge_and_transactions() -> None:
         store.upsert_chunks(
             [
                 {
-                    "chunk_id": "pmid:1:semantic:0000",
+                    "chunk_id": "1:semantic:0000",
                     "article_id": "pmid:1",
                     "text": "abstract",
                     "embedding": embedding,
@@ -174,14 +174,12 @@ def test_schema_and_node_writes_use_unwind_merge_and_transactions() -> None:
     )
     assert store.upsert_entities([{"name": "cancer", "type": "ENTITY"}]) == 1
     assert (
-        store.link_articles_to_chunks(
-            [{"article_id": "pmid:1", "chunk_id": "pmid:1:semantic:0000"}]
-        )
+        store.link_articles_to_chunks([{"article_id": "pmid:1", "chunk_id": "1:semantic:0000"}])
         == 1
     )
     assert (
         store.link_chunks_to_entities(
-            [{"chunk_id": "pmid:1:semantic:0000", "name": "cancer", "type": "ENTITY"}]
+            [{"chunk_id": "1:semantic:0000", "name": "cancer", "type": "ENTITY"}]
         )
         == 1
     )
@@ -196,7 +194,7 @@ def test_schema_and_node_writes_use_unwind_merge_and_transactions() -> None:
 def test_chunk_embeddings_require_exact_dimension_and_finite_values() -> None:
     store, driver = _store()
     base = {
-        "chunk_id": "pmid:1:semantic:0000",
+        "chunk_id": "1:semantic:0000",
         "article_id": "pmid:1",
         "text": "abstract",
     }
@@ -269,14 +267,14 @@ def test_gds_knn_converts_normalized_cosine_and_batches_unique_edges() -> None:
     store, driver = _store(batch_size=2, similarity_top_k=3)
     driver.session_instance.knn_rows = [
         {
-            "source_id": "pmid:1:semantic:0000",
-            "target_id": "pmid:2:semantic:0000",
+            "source_id": "1:semantic:0000",
+            "target_id": "2:semantic:0000",
             "cosine_similarity": 0.9,
             "candidate_directions": 2,
         },
         {
-            "source_id": "pmid:1:semantic:0000",
-            "target_id": "pmid:3:semantic:0000",
+            "source_id": "1:semantic:0000",
+            "target_id": "3:semantic:0000",
             "cosine_similarity": 0.85,
             "candidate_directions": 2,
         },

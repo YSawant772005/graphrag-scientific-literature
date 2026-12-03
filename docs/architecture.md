@@ -47,13 +47,14 @@ src/sci_graphrag/
 ├── chunking/             # fixed, sentence, semantic strategies
 ├── embeddings/           # all-MiniLM-L6-v2 wrapper
 ├── visualization/        # chunk and cluster diagnostics
+├── graph/                # Neo4j schema, entity extraction, Phase 2 ingestion
 ├── pipeline.py           # Phase 1 orchestration
 ├── io.py                 # JSONL/JSON/hash helpers
 ├── __init__.py
 └── logging.py            # idempotent package logger setup
 ```
 
-Later phases will add modules under the same package, for example `graph/`, `retrieval/`, `generation/`, `evaluation/`, and `ui/`.
+Later phases may add `retrieval/`, `generation/`, `evaluation/`, and `ui/` modules under the same package.
 
 ## Configuration model
 
@@ -70,18 +71,20 @@ Later phases will add modules under the same package, for example `graph/`, `ret
 
 Environment variables use `GRAPHRAG_<GROUP>__<FIELD>`. Secrets use `pydantic.SecretStr` and must never appear in logs or commits.
 
-## Proposed graph schema
+## Knowledge graph schema
 
 | Node/relationship | Key properties | Purpose |
 | --- | --- | --- |
-| `(:Paper)` | `pubmed_id`, `title`, `abstract`, `source` | Canonical paper record |
-| `(:Chunk)` | `chunk_id`, `text`, `strategy`, `token_count` | Retrievable abstract segment |
-| `(:Entity)` | `name`, `label`, `source` | SciSpacy-recognized scientific entity |
-| `(:Paper)-[:HAS_CHUNK]->(:Chunk)` | `position` | Chunk provenance |
-| `(:Chunk)-[:MENTIONS]->(:Entity)` | `confidence` | Entity linking |
-| `(:Chunk)-[:SIMILAR_TO]->(:Chunk)` | `score` | GDS/embedding nearest neighbors |
+| `(:Article)` | `article_id`, `title`, `pub_date` | PMID-keyed article metadata |
+| `(:Chunk)` | `chunk_id`, `text`, `embedding` (384 floats) | Semantic abstract segment and vector |
+| `(:Entity)` | `name`, `type` | Normalized scispaCy mention |
+| `(:Article)-[:HAS_CHUNK]->(:Chunk)` | — | Article/chunk provenance |
+| `(:Chunk)-[:MENTIONS]->(:Entity)` | — | Traceable biomedical entity mention |
+| `(:Chunk)-[:SEMANTIC_SIMILAR]->(:Chunk)` | `cosine_similarity` | Bounded GDS kNN edges above 0.85 |
 
-Vector search will use a Neo4j vector index over `Chunk.embedding` (`LIST<FLOAT>`, 384 dimensions, cosine similarity). Community Edition supports list-backed vector indices; DA/HNSW on dedicated vector nodes is an Enterprise alternative and is not assumed.
+Phase 2 uses a Neo4j vector index over `Chunk.embedding` (`LIST<FLOAT>`, 384 dimensions,
+cosine similarity). The current SciSpacy model's mention labels are broad rather than
+ontology categories; see `docs/phase2_knowledge_graph.md` for limits and details.
 
 ## Data selection plan
 

@@ -28,6 +28,10 @@ def test_default_settings_load() -> None:
     assert settings.graph.neo4j_image == "neo4j:2026.10.2"
     assert settings.graph.apoc_version == "2026.10.2"
     assert settings.graph.gds_version == "2026.10"
+    assert settings.graph.entity_model == "en_core_sci_sm"
+    assert settings.graph.embedding_dimension == 384
+    assert settings.graph.similarity_threshold == 0.85
+    assert settings.graph.similarity_top_k == 20
 
 
 def test_default_directories_are_derived_from_project_root() -> None:
@@ -107,6 +111,18 @@ def test_mismatched_graph_dimension_is_rejected(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(ValidationError, match="graph.embedding_dimension"):
         reload_settings()
+
+
+def test_phase2_graph_settings_can_be_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GRAPHRAG_GRAPH__ENTITY_MODEL", "en_core_sci_sm")
+    monkeypatch.setenv("GRAPHRAG_GRAPH__SIMILARITY_TOP_K", "32")
+    monkeypatch.setenv("GRAPHRAG_GRAPH__BATCH_SIZE", "250")
+
+    settings = reload_settings()
+
+    assert settings.graph.entity_model == "en_core_sci_sm"
+    assert settings.graph.similarity_top_k == 32
+    assert settings.graph.batch_size == 250
 
 
 def test_invalid_chunk_overlap_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:

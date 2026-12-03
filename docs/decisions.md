@@ -1,6 +1,6 @@
 # Architecture decision records
 
-All decisions below were made during Phase 0. Later phases may supersede a decision only with a new record and explicit approval.
+Later phases may supersede an accepted decision only with a new record and explicit approval.
 
 ## ADR-001 — Isolated Python 3.11 environment
 
@@ -128,3 +128,25 @@ supplemental = sorted(random.Random(seed).sample(eligible, 4000))
 **Reason:** Prevent evaluation leakage while still allowing the 1,000 PubMedQA-linked article abstracts to serve as retrieval documents.
 
 **Status:** Accepted and implemented in Phase 1.
+
+## ADR-013 — Phase 2 graph schema and similarity construction
+
+**Decision:** Use `Article`, `Chunk`, and `Entity` nodes with `HAS_CHUNK`, `MENTIONS`, and
+`SEMANTIC_SIMILAR` relationships. Use Phase 1 semantic chunks by default, preserve the
+configured scispaCy model's entity labels, and create a 384-dimensional cosine vector index.
+
+**Similarity method:** Use Neo4j GDS kNN over the stored chunk vectors rather than a Python
+all-pairs loop. GDS uses approximate top-K neighborhoods and normalizes cosine from
+`[-1, 1]` to `[0, 1]`; the implementation converts scores back to raw cosine before
+applying the strict `> 0.85` threshold. The default `topK=20` is a graph-density and recall
+trade-off and is recorded in graph provenance.
+
+**Reason:** Keep graph construction on the configured Neo4j/GDS stack and make similarity
+generation scale better than a quadratic Python loop. Do not invent biomedical class
+labels that `en_core_sci_sm` does not provide; document its broad, untyped mention spans.
+
+**Execution note (2026-12-03):** Docker CLI and Compose are installed, but the Docker
+Desktop Linux engine pipe was unavailable, so no live Neo4j build or database integration
+test could be performed. Unit and mocked-store tests remain the available validation.
+
+**Status:** Implemented; live database ingestion pending Docker/Neo4j availability.

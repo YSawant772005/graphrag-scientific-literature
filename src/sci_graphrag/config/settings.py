@@ -132,7 +132,7 @@ class ChunkingSettings(BaseModel):
 
 
 class GraphSettings(BaseModel):
-    """Neo4j connection, plugin-version, and retrieval configuration."""
+    """Neo4j connection and Phase 2 graph-construction configuration."""
 
     neo4j_image: str = "neo4j:2026.10.2"
     apoc_version: str = "2026.10.2"
@@ -145,7 +145,13 @@ class GraphSettings(BaseModel):
     embedding_dimension: int = Field(default=SUPPORTED_EMBEDDING_DIMENSION, ge=1, le=4096)
     similarity_function: Literal["cosine"] = "cosine"
     similarity_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
+    similarity_top_k: int = Field(default=20, gt=0)
+    similarity_concurrency: int = Field(default=4, gt=0)
+    similarity_random_seed: int = 42
     batch_size: int = Field(default=500, gt=0)
+    entity_extraction_batch_size: int = Field(default=64, gt=0)
+    entity_model: str = "en_core_sci_sm"
+    vector_index_wait_seconds: float = Field(default=60.0, gt=0.0)
     max_traversal_depth: int = Field(default=2, ge=1, le=2)
     max_expanded_chunks: int = Field(default=20, gt=0)
     vector_query_mode: Literal["auto", "legacy", "cypher25"] = "auto"

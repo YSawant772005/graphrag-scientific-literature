@@ -1,0 +1,423 @@
+"""Neo4j connection, schema management, and batched graph writes."""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+import time
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
+from typing import Any, Protocol
+
+from sci_graphrag.config.settings import GraphSettings
+
+LOGGER = logging.getLogger(__name__)
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class Neo4jConnectionError(RuntimeError):
+    """Raised when Neo4j connectivity or graph setup cannot be verified."""
+
+
+class GraphValidationError(ValueError):
+    """Raised when an input row violates the Phase 2 graph contract."""
+
+
+class Neo4jResult(Protocol):
+    def single(self, strict: bool = False) -> Mapping[str, Any] | None: ...
+
+    def consume(self) -> Any: ...
+
+
+class Neo4jRecord(Protocol):
+    def data(self) -> dict[str, Any]: ...
+
+
+class Neo4jSession(Protocol):
+    def run(
+        self, query: str, parameters: Mapping[str, Any] | None = None
+    ) -> Iterator[Neo4jRecord]: ...
+
+    def execute_write(self, transaction: Any, *args: Any, **kwargs: Any) -> Any: ...
+
+    def __enter__(self) -> Neo4jSession: ...
+
+    def __exit__(self, *args: Any) -> None: ...
+
+
+class Neo4jDriver(Protocol):
+    def verify_connectivity(self) -> None: ...
+
+    def session(self, *, database: str) -> Neo4jSession: ...
+
+    def close(self) -> None: ...
+
+
+class Neo4jConnection:
+    """Lifecycle wrapper around the official Neo4j Python driver."""
+
+    def __init__(
+        self,
+        settings: GraphSettings,
+        *,
+        driver: Neo4jDriver | None = None,
+    ) -> None:
+        self.settings = settings
+        self._driver = driver
+
+    def connect(self) -> None:
+        """Create the official driver when needed and validate connectivity."""
+        try:
+            if self._driver is None:
+                from neo4j import GraphDatabase
+
+                self._driver = GraphDatabase.driver(
+                    self.settings.uri,
+                    auth=(self.settings.user, self.settings.password.get_secret_value()),
+                )
+            self._driver.verify_connectivity()
+        except ImportError as exc:
+            raise Neo4jConnectionError(
+                "The Neo4j Python driver is unavailable; install the Phase 2 extra."
+            ) from exc
+        except Exception as exc:
+            self.close()
+            LOGGER.error(
+                "Neo4j connectivity validation failed (%s).",
+                type(exc).__name__,
+            )
+            raise Neo4jConnectionError(
+                "Could not connect to Neo4j; check the configured endpoint, credentials, "
+                "and server availability."
+            ) from exc
+        LOGGER.info("Validated Neo4j connectivity for database %s", self.settings.database)
+
+    def session(self) -> Neo4jSession:
+        """Open a session for the configured database."""
+        if self._driver is None:
+            raise Neo4jConnectionError("Neo4j connection has not been opened.")
+        return self._driver.session(database=self.settings.database)
+
+    def close(self) -> None:
+        """Close the driver and release its connection pool."""
+        if self._driver is not None:
+            self._driver.close()
+            self._driver = None
+
+
+class Neo4jGraphStore:
+    """Idempotent operations for the Phase 2 Neo4j schema."""
+
+    def __init__(self, connection: Neo4jConnection, settings: GraphSettings) -> None:
+        self.connection = connection
+        self.settings = settings
+        self._validate_identifier(settings.vector_index_name)
+
+    @staticmethod
+    def _validate_identifier(value: str) -> None:
+        if not _IDENTIFIER.fullmatch(value):
+            raise GraphValidationError(
+                f"Invalid Neo4j identifier {value!r}; use letters, digits, and underscores."
+            )
+
+    @staticmethod
+    def _write_transaction(
+        transaction: Any,
+        query: str,
+        rows: Sequence[Mapping[str, Any]],
+    ) -> int:
+        result = transaction.run(query, {"rows": rows})
+        record = result.single()
+        return int(record["processed"]) if record is not None else 0
+
+    def _write_rows(self, query: str, rows: Sequence[Mapping[str, Any]]) -> int:
+        if not rows:
+            return 0
+        with self.connection.session() as session:
+            return int(session.execute_write(self._write_transaction, query, rows))
+
+    def _run(self, query: str, parameters: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        with self.connection.session() as session:
+            return [record.data() for record in session.run(query, parameters)]
+
+    def ensure_schema(self) -> None:
+        """Create uniqueness constraints required for duplicate-safe MERGE writes."""
+        statements = (
+            "CREATE CONSTRAINT article_id_unique IF NOT EXISTS "
+            "FOR (a:Article) REQUIRE a.article_id IS UNIQUE",
+            "CREATE CONSTRAINT chunk_id_unique IF NOT EXISTS "
+            "FOR (c:Chunk) REQUIRE c.chunk_id IS UNIQUE",
+            "CREATE CONSTRAINT entity_identity_unique IF NOT EXISTS "
+            "FOR (e:Entity) REQUIRE (e.name, e.type) IS UNIQUE",
+        )
+        for statement in statements:
+            with self.connection.session() as session:
+                session.run(statement).consume()
+        LOGGER.info("Ensured Article, Chunk, and Entity uniqueness constraints")
+
+    def upsert_articles(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        query = """
+        UNWIND $rows AS row
+        MERGE (a:Article {article_id: row.article_id})
+        SET a.title = row.title, a.pub_date = row.pub_date
+        RETURN count(*) AS processed
+        """
+        return self._write_rows(query, rows)
+
+    def upsert_chunks(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        for row in rows:
+            embedding = row.get("embedding")
+            if not isinstance(embedding, Sequence) or isinstance(embedding, (str, bytes)):
+                raise GraphValidationError("Every Chunk requires a numeric embedding list.")
+            if len(embedding) != self.settings.embedding_dimension:
+                raise GraphValidationError(
+                    f"Chunk {row.get('chunk_id')!r} embedding must contain "
+                    f"{self.settings.embedding_dimension} values; got {len(embedding)}."
+                )
+            valid_values = all(
+                isinstance(value, (int, float)) and math.isfinite(float(value))
+                for value in embedding
+            )
+            if not valid_values:
+                raise GraphValidationError("Embedding values must be finite numbers.")
+
+        query = """
+        UNWIND $rows AS row
+        MERGE (c:Chunk {chunk_id: row.chunk_id})
+        SET c.text = row.text, c.embedding = row.embedding,
+            c.article_id = row.article_id
+        RETURN count(*) AS processed
+        """
+        return self._write_rows(query, rows)
+
+    def upsert_entities(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        query = """
+        UNWIND $rows AS row
+        MERGE (e:Entity {name: row.name, type: row.type})
+        RETURN count(*) AS processed
+        """
+        return self._write_rows(query, rows)
+
+    def link_articles_to_chunks(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        query = """
+        UNWIND $rows AS row
+        MATCH (a:Article {article_id: row.article_id})
+        MATCH (c:Chunk {chunk_id: row.chunk_id})
+        MERGE (a)-[:HAS_CHUNK]->(c)
+        RETURN count(*) AS processed
+        """
+        return self._write_rows(query, rows)
+
+    def link_chunks_to_entities(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        query = """
+        UNWIND $rows AS row
+        MATCH (c:Chunk {chunk_id: row.chunk_id})
+        MATCH (e:Entity {name: row.name, type: row.type})
+        MERGE (c)-[:MENTIONS]->(e)
+        RETURN count(*) AS processed
+        """
+        return self._write_rows(query, rows)
+
+    def link_similar_chunks(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        query = """
+        UNWIND $rows AS row
+        MATCH (source:Chunk {chunk_id: row.source_id})
+        MATCH (target:Chunk {chunk_id: row.target_id})
+        MERGE (source)-[r:SEMANTIC_SIMILAR]->(target)
+        SET r.cosine_similarity = row.cosine_similarity
+        RETURN count(*) AS processed
+        """
+        for row in rows:
+            if row["source_id"] == row["target_id"]:
+                raise GraphValidationError("Self-referential similarity links are not allowed.")
+            similarity = float(row["cosine_similarity"])
+            if not math.isfinite(similarity) or similarity <= self.settings.similarity_threshold:
+                raise GraphValidationError(
+                    "SEMANTIC_SIMILAR relationships must exceed the configured threshold."
+                )
+        return self._write_rows(query, rows)
+
+    def ensure_vector_index(self) -> dict[str, Any]:
+        """Create the vector index and wait until Neo4j reports it ONLINE."""
+        index_name = self.settings.vector_index_name
+        create_query = f"""
+        CREATE VECTOR INDEX {index_name} IF NOT EXISTS
+        FOR (c:Chunk)
+        ON c.embedding
+        OPTIONS {{indexConfig: {{
+          `vector.dimensions`: {self.settings.embedding_dimension},
+          `vector.similarity_function`: '{self.settings.similarity_function}'
+        }}}}
+        """
+        with self.connection.session() as session:
+            session.run(create_query).consume()
+
+        show_query = """
+        SHOW VECTOR INDEXES
+        YIELD name, state, entityType, labelsOrTypes, properties, options
+        WHERE name = $index_name
+        RETURN name, state, entityType, labelsOrTypes, properties, options
+        """
+        deadline = time.monotonic() + self.settings.vector_index_wait_seconds
+        while True:
+            rows = self._run(show_query, {"index_name": index_name})
+            if rows:
+                index = rows[0]
+                if index.get("state") == "ONLINE":
+                    options = index.get("options") or {}
+                    index_config = options.get("indexConfig") or {}
+                    dimensions = index_config.get("vector.dimensions")
+                    similarity = index_config.get("vector.similarity_function")
+                    if (
+                        index.get("entityType") != "NODE"
+                        or "Chunk" not in index.get("labelsOrTypes", [])
+                        or "embedding" not in index.get("properties", [])
+                        or dimensions != self.settings.embedding_dimension
+                        or similarity != self.settings.similarity_function
+                    ):
+                        raise Neo4jConnectionError(
+                            "The configured vector index is ONLINE but does not match the "
+                            "Chunk embedding contract."
+                        )
+                    LOGGER.info("Vector index %s is ONLINE", index_name)
+                    return index
+            if time.monotonic() >= deadline:
+                state = rows[0].get("state") if rows else "not found"
+                raise Neo4jConnectionError(
+                    f"Vector index {index_name!r} did not become ONLINE; state={state!r}."
+                )
+            time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+
+    def _write_semantic_batch(self, rows: Sequence[Mapping[str, Any]]) -> int:
+        return self.link_similar_chunks(rows)
+
+    def create_semantic_similarity_relationships(
+        self,
+        *,
+        expected_chunk_count: int,
+        batch_size: int,
+        top_k: int,
+        concurrency: int,
+        random_seed: int,
+    ) -> dict[str, int]:
+        """Create bounded cosine-neighbor edges via Neo4j GDS kNN.
+
+        GDS normalizes cosine from [-1, 1] to [0, 1]. Scores are converted back
+        before applying the project's raw-cosine threshold.
+        """
+        if min(batch_size, top_k, concurrency) <= 0:
+            raise ValueError("batch_size, top_k, and concurrency must be positive")
+
+        graph_name = f"phase2_chunks_{uuid.uuid4().hex}"
+        projection_query = """
+        CALL gds.graph.project(
+          $graph_name, 'Chunk', '*', {nodeProperties: ['embedding']}
+        )
+        YIELD graphName, nodeCount
+        RETURN graphName, nodeCount
+        """
+        knn_query = """
+        CALL gds.knn.stream($graph_name, {
+          topK: $top_k,
+          nodeProperties: {embedding: 'COSINE'},
+          sampleRate: 1.0,
+          randomSeed: $random_seed,
+          concurrency: $concurrency,
+          deltaThreshold: 0.0
+        })
+        YIELD node1, node2, similarity
+        WITH gds.util.asNode(node1) AS left,
+             gds.util.asNode(node2) AS right,
+             2.0 * similarity - 1.0 AS cosine_similarity
+        WHERE left.chunk_id <> right.chunk_id
+          AND cosine_similarity > $threshold
+        WITH CASE WHEN left.chunk_id < right.chunk_id THEN left ELSE right END AS source,
+             CASE WHEN left.chunk_id < right.chunk_id THEN right ELSE left END AS target,
+             max(cosine_similarity) AS cosine_similarity
+        RETURN source.chunk_id AS source_id,
+               target.chunk_id AS target_id,
+               cosine_similarity
+        """
+        drop_query = "CALL gds.graph.drop($graph_name, false) YIELD graphName RETURN graphName"
+        projection_created = False
+        relationship_count = 0
+        batch_count = 0
+        pending: list[dict[str, Any]] = []
+
+        try:
+            with self.connection.session() as session:
+                projected = session.run(projection_query, {"graph_name": graph_name}).single()
+                if projected is None:
+                    raise Neo4jConnectionError("GDS could not create the Chunk projection.")
+                projection_created = True
+                projected_count = int(projected["nodeCount"])
+                if projected_count != expected_chunk_count:
+                    raise Neo4jConnectionError(
+                        f"GDS projected {projected_count} Chunk nodes; "
+                        f"expected {expected_chunk_count}."
+                    )
+
+                parameters = {
+                    "graph_name": graph_name,
+                    "top_k": top_k,
+                    "random_seed": random_seed,
+                    "concurrency": concurrency,
+                    "threshold": self.settings.similarity_threshold,
+                }
+                for record in session.run(knn_query, parameters):
+                    edge = record.data()
+                    if edge["source_id"] == edge["target_id"]:
+                        continue
+                    if float(edge["cosine_similarity"]) <= self.settings.similarity_threshold:
+                        continue
+                    pending.append(edge)
+                    if len(pending) >= batch_size:
+                        relationship_count += self._write_semantic_batch(pending)
+                        batch_count += 1
+                        LOGGER.info(
+                            "Wrote semantic similarity batch=%d relationships=%d",
+                            batch_count,
+                            relationship_count,
+                        )
+                        pending = []
+
+            if pending:
+                relationship_count += self._write_semantic_batch(pending)
+                batch_count += 1
+        finally:
+            if projection_created:
+                with self.connection.session() as session:
+                    session.run(drop_query, {"graph_name": graph_name}).consume()
+
+        return {
+            "relationships": relationship_count,
+            "write_batches": batch_count,
+            "candidate_limit_per_chunk": top_k,
+        }
+
+    def graph_counts(self) -> dict[str, int]:
+        """Return persisted node and relationship counts for Phase 2 labels."""
+        queries = {
+            "articles": "MATCH (n:Article) RETURN count(n) AS count",
+            "chunks": "MATCH (n:Chunk) RETURN count(n) AS count",
+            "entities": "MATCH (n:Entity) RETURN count(n) AS count",
+            "has_chunk": "MATCH (:Article)-[r:HAS_CHUNK]->(:Chunk) RETURN count(r) AS count",
+            "mentions": "MATCH (:Chunk)-[r:MENTIONS]->(:Entity) RETURN count(r) AS count",
+            "semantic_similar": (
+                "MATCH (:Chunk)-[r:SEMANTIC_SIMILAR]->(:Chunk) RETURN count(r) AS count"
+            ),
+        }
+        counts: dict[str, int] = {}
+        for key, query in queries.items():
+            rows = self._run(query)
+            counts[key] = int(rows[0]["count"]) if rows else 0
+        return counts
+
+
+__all__ = [
+    "GraphValidationError",
+    "Neo4jConnection",
+    "Neo4jConnectionError",
+    "Neo4jGraphStore",
+]

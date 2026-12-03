@@ -16,7 +16,8 @@ decisions, and context labels remain in a separate evaluation artifact and are n
 to create retrieval chunks or embeddings.
 
 Generated JSONL data, manifests, embeddings, and figures are local and ignored by Git.
-No Neo4j instance has been started; Phase 2–5 functionality is not implemented.
+Phase 2 graph-construction code is implemented, but no live graph has been built yet because
+the local Docker daemon is unavailable. Phase 3–5 functionality is not implemented.
 
 ## Scope and roadmap
 
@@ -34,9 +35,9 @@ No Neo4j instance has been started; Phase 2–5 functionality is not implemented
    - Fixed-size, sentence-based, and semantic clustering chunking
    - `all-MiniLM-L6-v2` embeddings (384 dimensions)
 
-3. **Phase 2 — Knowledge graph**
-   - Ingest papers, abstracts, chunks, entities, and semantic edges into Neo4j
-   - Create vector indices and graph traversal queries
+3. **Phase 2 — Knowledge graph** *(implementation ready; live build pending)*
+   - Ingest articles, semantic chunks, biomedical entities, and similarity edges into Neo4j
+   - Create and validate the 384-dimensional cosine vector index
 
 4. **Phase 3 — Retrieval and generation**
    - Hybrid vector + graph retrieval
@@ -75,6 +76,7 @@ graphrag-scientific-literature/
 │   ├── config/
 │   │   ├── __init__.py
 │   │   └── settings.py
+│   ├── graph/        # Neo4j schema, entity extraction, and Phase 2 ingestion
 │   ├── ingestion/
 │   ├── chunking/
 │   ├── embeddings/
@@ -112,6 +114,16 @@ Run Phase 1:
 ```powershell
 $env:NCBI_EMAIL = "you@example.org"
 python scripts/run_phase1.py
+```
+
+Run Phase 2 after configuring and starting Neo4j, and installing the configured
+scispaCy model:
+
+```powershell
+python -m pip install -e ".[phase2]"
+# Install the compatible en_core_sci_sm artifact; see docs/phase2_knowledge_graph.md.
+docker compose up -d neo4j
+python scripts/run_phase2.py
 ```
 
 Run checks:
@@ -164,6 +176,7 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 
 - `docs/architecture.md` — system architecture and data flow
 - `docs/data_sources.md` — approved PubMedQA/NCBI sources, exact query, and selection procedure
+- `docs/phase2_knowledge_graph.md` — graph schema, setup, ingestion, entities, vector index, and inspection queries
 - `docs/decisions.md` — architecture decision records and version verification notes
 
 ## Git discipline

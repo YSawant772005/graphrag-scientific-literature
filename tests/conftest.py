@@ -19,7 +19,14 @@ def isolated_graphrag_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     for key in list(os.environ):
         if key.startswith("GRAPHRAG_"):
             monkeypatch.delenv(key, raising=False)
-    for key in ("HF_TOKEN", "OPENAI_API_KEY", "NEO4J_PASSWORD"):
+    for key in (
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
+        "NCBI_API_KEY",
+        "NCBI_EMAIL",
+        "OPENAI_API_KEY",
+        "NEO4J_PASSWORD",
+    ):
         monkeypatch.delenv(key, raising=False)
 
     monkeypatch.setenv("GRAPHRAG_PROJECT_ROOT", str(PROJECT_ROOT))

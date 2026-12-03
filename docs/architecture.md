@@ -1,6 +1,7 @@
 # Architecture
 
-This document describes the proposed architecture for the GraphRAG scientific-literature system. Phase 0 implements only the foundation: configuration, logging, environment templates, Docker Compose, documentation, and tests.
+This document describes the GraphRAG scientific-literature system. Phases 0 and 1 are
+implemented; later phases remain proposed and gated on explicit approval.
 
 ## System goal
 
@@ -10,8 +11,8 @@ Answer research questions using a graph-augmented retrieval pipeline built from 
 
 ```mermaid
 flowchart LR
-    A[alexaapo/scientific_papers\nPubMed abstracts] --> B[Phase 1: ingestion + normalization]
-    C[qiaojin/PubMedQA\npqa_labeled] --> D[Phase 1: QA filtering by PubMed ID]
+    A[NCBI PubMed E-utilities\n1,000 PubMedQA-linked + 4,000 query-selected abstracts] --> B[Phase 1: ingestion + validation]
+    C[qiaojin/PubMedQA\npqa_labeled] --> D[Phase 1: PMID-only mapping; QA fields isolated]
     B --> E[3 chunking strategies]
     E --> F[all-MiniLM-L6-v2 embeddings\n384 dimensions]
     F --> G[Phase 2: Neo4j KG\nAPOC + GDS]
@@ -27,7 +28,7 @@ flowchart LR
 | Phase | Inputs | Outputs | External dependency |
 | --- | --- | --- | --- |
 | 0 | Empty repository | Project skeleton and checks | Python 3.11 only |
-| 1 | HF datasets | Normalized records, chunks, embeddings | HF access / token |
+| 1 | PubMedQA + NCBI E-utilities | Normalized records, chunks, embeddings | HF access / NCBI network |
 | 2 | Phase 1 artifacts | Neo4j graph and vector indices | Docker + Neo4j |
 | 3 | Graph + retriever | Retrieved contexts and answers | OpenAI or Ollama |
 | 4 | Answers + PubMedQA references | Recall@5/10, MRR, ROUGE-L, BERTScore | Local metric models |
@@ -42,18 +43,24 @@ src/sci_graphrag/
 ├── config/
 │   ├── __init__.py       # public configuration API
 │   └── settings.py       # typed settings and validation
+├── ingestion/            # PubMedQA + NCBI PubMed E-utilities
+├── chunking/             # fixed, sentence, semantic strategies
+├── embeddings/           # all-MiniLM-L6-v2 wrapper
+├── visualization/        # chunk and cluster diagnostics
+├── pipeline.py           # Phase 1 orchestration
+├── io.py                 # JSONL/JSON/hash helpers
 ├── __init__.py
 └── logging.py            # idempotent package logger setup
 ```
 
-Later phases will add modules under the same package, for example `ingestion/`, `chunking/`, `embeddings/`, `graph/`, `retrieval/`, `generation/`, `evaluation/`, and `ui/`. These modules are intentionally not created in Phase 0.
+Later phases will add modules under the same package, for example `graph/`, `retrieval/`, `generation/`, `evaluation/`, and `ui/`.
 
 ## Configuration model
 
 `Settings` is a `pydantic-settings` model with nested groups:
 
 - `paths` — project root and generated artifact directories
-- `dataset` — dataset IDs, subset names, sizes, seed, optional HF token
+- `dataset` — PubMedQA split, NCBI query/tool/email/API key, corpus sizes, seed
 - `embedding` — model name, 384 dimensions, batch size, device
 - `chunking` — parameters for all three strategies and clustering choice
 - `graph` — Neo4j URI/auth, image/plugin versions, vector-index settings, traversal limits
@@ -70,21 +77,31 @@ Environment variables use `GRAPHRAG_<GROUP>__<FIELD>`. Secrets use `pydantic.Sec
 | `(:Paper)` | `pubmed_id`, `title`, `abstract`, `source` | Canonical paper record |
 | `(:Chunk)` | `chunk_id`, `text`, `strategy`, `token_count` | Retrievable abstract segment |
 | `(:Entity)` | `name`, `label`, `source` | SciSpacy-recognized scientific entity |
-| `(:Question)` | `question_id`, `question` | PubMedQA evaluation question |
 | `(:Paper)-[:HAS_CHUNK]->(:Chunk)` | `position` | Chunk provenance |
 | `(:Chunk)-[:MENTIONS]->(:Entity)` | `confidence` | Entity linking |
 | `(:Chunk)-[:SIMILAR_TO]->(:Chunk)` | `score` | GDS/embedding nearest neighbors |
-| `(:Question)-[:ANSWERED_BY]->(:Paper)` | `pubmed_id` | QA ground truth |
 
 Vector search will use a Neo4j vector index over `Chunk.embedding` (`LIST<FLOAT>`, 384 dimensions, cosine similarity). Community Edition supports list-backed vector indices; DA/HNSW on dedicated vector nodes is an Enterprise alternative and is not assumed.
+
+## Data selection plan
+
+The approved Phase 1 corpus is exactly 5,000 unique PMIDs:
+
+1. **1,000 PubMedQA-linked PMIDs** from `qiaojin/PubMedQA`, config `pqa_labeled`, split `train`.
+2. **4,000 supplemental PMIDs** selected from the complete NCBI ESearch result pool for the approved clinical human-research query.
+3. PubMedQA PMIDs are excluded from the supplemental pool.
+4. Supplemental selection uses `random.Random(seed).sample(sorted(eligible_pmids), 4000)`, with the seed, complete PMID pool, sorting rule, and selected list saved.
+5. PubMedQA questions, long answers, decisions, and context labels are evaluation-only and are never chunked, embedded, or inserted into the retrieval corpus.
+
+See `docs/data_sources.md` for the exact query, provenance, and limitations.
 
 ## Chunking strategy plan
 
 1. **Fixed-size** — token windows with configurable overlap.
 2. **Sentence-based** — sentence boundaries with a token cap.
-3. **Semantic clustering** — sentence embeddings clustered with agglomerative clustering by default; HDBSCAN is an optional alternative. t-SNE is for visualization/diagnostic reduction, not a similarity index.
+3. **Semantic clustering** — sentence embeddings clustered with agglomerative clustering by default; HDBSCAN is an optional alternative. HDBSCAN noise sentences are preserved as singleton segments. t-SNE is for visualization/diagnostic reduction, not a similarity index.
 
-All strategies will preserve paper and position provenance.
+All strategies preserve paper, chunk, token-position, and sentence-position provenance.
 
 ## Retrieval and generation plan
 
@@ -99,6 +116,9 @@ All strategies will preserve paper and position provenance.
 - Retrieval: Recall@5, Recall@10, MRR.
 - Generation: ROUGE-L and BERTScore against PubMedQA `long_answer`.
 - Filter PubMedQA rows by PubMed ID against the ingested paper set.
+- Phase 1 persists questions and ground-truth fields only in the isolated evaluation
+  artifact; those fields are consumed for evaluation only and are not added to retrieval
+  chunks, embeddings, or the knowledge graph.
 - Report failed lookups, excluded rows, and metric caveats rather than silently dropping them.
 
 ## Failure handling principles

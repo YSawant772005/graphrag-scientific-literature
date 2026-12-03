@@ -58,11 +58,11 @@ All values are configurable in `.env` and mirrored in `Settings.graph`. Docker w
 
 ## ADR-006 — Dataset access issue is not a replacement trigger
 
-**Decision:** Keep `alexaapo/scientific_papers` as the specified abstract source.
+**Decision:** Keep `alexaapo/scientific_papers` as the specified abstract source until an explicit replacement is approved.
 
-**Reason:** An unauthenticated preflight request returned HTTP 401. The issue must be documented and addressed in Phase 1 with `HF_TOKEN` or an explicit user-approved alternative; the dataset must not be silently changed.
+**Reason:** An unauthenticated preflight request returned HTTP 401. The dataset must not be silently changed.
 
-**Status:** Accepted; blocker documented.
+**Status:** Superseded by ADR-010 after the user explicitly approved NCBI E-utilities as the primary source.
 
 ## ADR-007 — Configuration strategy
 
@@ -87,3 +87,44 @@ All values are configurable in `.env` and mirrored in `Settings.graph`. Docker w
 **Reason:** Matches the user's required workflow and keeps the audit trail clear.
 
 **Status:** Accepted in Phase 0.
+
+## ADR-010 — NCBI E-utilities as the primary Phase 1 source
+
+**Decision:** Use NCBI PubMed E-utilities as the primary abstract source, with `qiaojin/PubMedQA` `pqa_labeled` as the evaluation-only PubMedQA source.
+
+**Context:** `alexaapo/scientific_papers` returned HTTP 401 without a token. The user explicitly approved NCBI E-utilities after a read-only feasibility check. A live test retrieved all 1,000 PubMedQA PMIDs with titles, abstracts, and publication dates.
+
+**Constraints:**
+
+- Preserve all 1,000 original `pubid` values.
+- Retrieve the corresponding records by exact PMID.
+- Select 4,000 additional PMIDs from a fixed documented query.
+- Respect NCBI rate limits (3 req/s without key, 10 req/s with key).
+- Send `tool` and contact `email` only as E-utilities parameters; never persist the email
+  value or API key.
+- Record query, retrieval date, full PMID pool, and selection metadata.
+
+**Status:** Accepted and implemented in Phase 1.
+
+## ADR-011 — Seeded random supplemental sampling
+
+**Decision:** Select the 4,000 supplemental PMIDs using deterministic seeded random sampling from the complete ESearch pool after excluding every PubMedQA PMID.
+
+Procedure:
+
+```text
+eligible = sorted(set(esearch_pmids) - set(pubmedqa_pmids))
+supplemental = sorted(random.Random(seed).sample(eligible, 4000))
+```
+
+**Reason:** The user required seeded random sampling rather than evenly spaced index selection. The complete pool, Python sorting rule, seed, and final selected list are saved so the selection can be reproduced exactly.
+
+**Status:** Accepted and implemented in Phase 1.
+
+## ADR-012 — Evaluation-only PubMedQA fields
+
+**Decision:** Keep PubMedQA questions, `long_answer`, `final_decision`, and context labels in a separate evaluation artifact. They are never chunked, embedded, or inserted into the retrieval corpus.
+
+**Reason:** Prevent evaluation leakage while still allowing the 1,000 PubMedQA-linked article abstracts to serve as retrieval documents.
+
+**Status:** Accepted and implemented in Phase 1.

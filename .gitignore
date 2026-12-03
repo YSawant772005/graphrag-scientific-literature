@@ -30,6 +30,10 @@ data/processed/*
 !data/processed/.gitkeep
 data/chunks/*
 !data/chunks/.gitkeep
+data/embeddings/*
+!data/embeddings/.gitkeep
+data/manifests/*
+!data/manifests/.gitkeep
 data/evaluation/*
 !data/evaluation/.gitkeep
 reports/tables/*

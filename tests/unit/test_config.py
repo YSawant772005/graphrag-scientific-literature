@@ -14,10 +14,15 @@ def test_default_settings_load() -> None:
     settings = get_settings()
 
     assert isinstance(settings, Settings)
-    assert settings.dataset.source_dataset_id == "alexaapo/scientific_papers"
-    assert settings.dataset.pubmed_subset == "pubmed"
-    assert settings.dataset.abstract_size == 5000
-    assert settings.dataset.qa_subset == "pqa_labeled"
+    assert settings.dataset.pubmedqa_dataset_id == "qiaojin/PubMedQA"
+    assert settings.dataset.pubmedqa_subset == "pqa_labeled"
+    assert settings.dataset.pubmedqa_split == "train"
+    assert settings.dataset.pubmedqa_eval_size == 1000
+    assert settings.dataset.total_corpus_size == 5000
+    assert settings.dataset.supplemental_size == 4000
+    assert settings.dataset.seed == 42
+    assert "clinical trial[Publication Type]" in settings.dataset.pubmed_query
+    assert "humans[MeSH Terms]" in settings.dataset.pubmed_query
     assert settings.embedding.dimension == 384
     assert settings.graph.embedding_dimension == 384
     assert settings.graph.neo4j_image == "neo4j:2026.10.2"
@@ -33,21 +38,26 @@ def test_default_directories_are_derived_from_project_root() -> None:
     assert settings.paths.raw_data_dir == root / "data" / "raw"
     assert settings.paths.processed_data_dir == root / "data" / "processed"
     assert settings.paths.chunks_dir == root / "data" / "chunks"
+    assert settings.paths.embeddings_dir == root / "data" / "embeddings"
+    assert settings.paths.manifests_dir == root / "data" / "manifests"
     assert settings.paths.evaluation_dir == root / "data" / "evaluation"
     assert settings.paths.reports_dir == root / "reports"
     assert settings.paths.docs_dir == root / "docs"
 
 
 def test_nested_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GRAPHRAG_DATASET__ABSTRACT_SIZE", "250")
-    monkeypatch.setenv("GRAPHRAG_DATASET__QA_TARGET_SIZE", "50")
+    monkeypatch.setenv("GRAPHRAG_DATASET__TOTAL_CORPUS_SIZE", "250")
+    monkeypatch.setenv("GRAPHRAG_DATASET__PUBMEDQA_EVAL_SIZE", "50")
+    monkeypatch.setenv("GRAPHRAG_DATASET__SUPPLEMENTAL_SIZE", "200")
     monkeypatch.setenv("GRAPHRAG_CHUNKING__CLUSTERING_ALGORITHM", "hdbscan")
     monkeypatch.setenv("GRAPHRAG_LLM__PROVIDER", "openai")
     monkeypatch.setenv("GRAPHRAG_LLM__TEMPERATURE", "0.25")
 
     settings = reload_settings()
 
-    assert settings.dataset.abstract_size == 250
+    assert settings.dataset.total_corpus_size == 250
+    assert settings.dataset.pubmedqa_eval_size == 50
+    assert settings.dataset.supplemental_size == 200
     assert settings.chunking.clustering_algorithm == "hdbscan"
     assert settings.llm.provider == "openai"
     assert settings.llm.temperature == 0.25
@@ -55,6 +65,8 @@ def test_nested_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_standard_secret_aliases_are_supported(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HF_TOKEN", "hf-test-token")
+    monkeypatch.setenv("NCBI_API_KEY", "ncbi-test-key")
+    monkeypatch.setenv("NCBI_EMAIL", "researcher@example.org")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
     monkeypatch.setenv("NEO4J_PASSWORD", "neo4j-test-password")
 
@@ -62,6 +74,9 @@ def test_standard_secret_aliases_are_supported(monkeypatch: pytest.MonkeyPatch) 
 
     assert isinstance(settings.dataset.hf_token, SecretStr)
     assert settings.dataset.hf_token.get_secret_value() == "hf-test-token"
+    assert isinstance(settings.dataset.pubmed_api_key, SecretStr)
+    assert settings.dataset.pubmed_api_key.get_secret_value() == "ncbi-test-key"
+    assert settings.dataset.pubmed_email == "researcher@example.org"
     assert isinstance(settings.llm.api_key, SecretStr)
     assert settings.llm.api_key.get_secret_value() == "openai-test-key"
     assert isinstance(settings.graph.password, SecretStr)
@@ -70,11 +85,14 @@ def test_standard_secret_aliases_are_supported(monkeypatch: pytest.MonkeyPatch) 
 
 def test_secrets_are_masked_in_representations(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NEO4J_PASSWORD", "do-not-print-this-password")
+    monkeypatch.setenv("NCBI_API_KEY", "do-not-print-this-key")
 
     settings = reload_settings()
 
     assert "do-not-print-this-password" not in repr(settings)
     assert "do-not-print-this-password" not in str(settings)
+    assert "do-not-print-this-key" not in repr(settings)
+    assert "do-not-print-this-key" not in str(settings)
 
 
 def test_invalid_embedding_dimension_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,9 +117,10 @@ def test_invalid_chunk_overlap_is_rejected(monkeypatch: pytest.MonkeyPatch) -> N
         reload_settings()
 
 
-def test_qa_target_cannot_exceed_abstract_size(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GRAPHRAG_DATASET__ABSTRACT_SIZE", "100")
-    monkeypatch.setenv("GRAPHRAG_DATASET__QA_TARGET_SIZE", "200")
+def test_inconsistent_corpus_sizes_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GRAPHRAG_DATASET__TOTAL_CORPUS_SIZE", "5000")
+    monkeypatch.setenv("GRAPHRAG_DATASET__PUBMEDQA_EVAL_SIZE", "1000")
+    monkeypatch.setenv("GRAPHRAG_DATASET__SUPPLEMENTAL_SIZE", "3000")
 
-    with pytest.raises(ValidationError, match="qa_target_size"):
+    with pytest.raises(ValidationError, match="total_corpus_size"):
         reload_settings()

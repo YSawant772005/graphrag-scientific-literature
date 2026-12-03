@@ -1,27 +1,38 @@
 # GraphRAG for Scientific Literature
 
-Phase 0 of a production-minded GraphRAG system for scientific literature. This repository is intentionally separate from any other project, including DevAssist TurboVec.
+A production-minded GraphRAG system for scientific literature. This repository is intentionally separate from any other project, including DevAssist TurboVec.
 
 ## Current status
 
-Phase 0 is complete: project skeleton, configuration, logging, environment template, Docker Compose definition, documentation, and unit tests are present.
+Phase 0 and Phase 1 are complete. The full Phase 1 run (2026-12-03) retrieved and
+validated exactly 5,000 unique PMIDs: 1,000 PubMedQA-linked and 4,000 seeded supplemental
+records. The complete 316,103-PMID ESearch pool was verified, with zero PubMedQA overlap.
+All selected records were fetched; 10 retraction-related records were flagged and excluded
+from chunking, and no abstracts were missing.
 
-No dataset has been downloaded, no Neo4j instance has been started, and no Phase 1–5 functionality is implemented.
+The run produced 15,567 fixed-size, 16,891 sentence-based, and 33,683 semantic chunks,
+each with a 384-dimensional `all-MiniLM-L6-v2` embedding. PubMedQA questions, answers,
+decisions, and context labels remain in a separate evaluation artifact and are not used
+to create retrieval chunks or embeddings.
+
+Generated JSONL data, manifests, embeddings, and figures are local and ignored by Git.
+No Neo4j instance has been started; Phase 2–5 functionality is not implemented.
 
 ## Scope and roadmap
 
-1. **Phase 0 — Setup and architecture** *(current)*
+1. **Phase 0 — Setup and architecture** *(complete)*
    - Isolated Python 3.11 environment via `pyproject.toml`
    - `sci_graphrag` package structure
    - Typed configuration and structured logging
    - Docker Compose for Neo4j + APOC + GDS
    - Unit tests and documentation
 
-2. **Phase 1 — Ingestion and chunking**
-   - Load `alexaapo/scientific_papers` PubMed subset (5,000 abstracts)
-   - Filter PubMedQA `pqa_labeled` by PubMed ID
-   - Generate `all-MiniLM-L6-v2` embeddings (384 dimensions)
-   - Implement fixed-size, sentence-based, and semantic clustering chunking
+2. **Phase 1 — Ingestion and chunking** *(complete)*
+   - PubMedQA `pqa_labeled` evaluation-only mapping (1,000 PMIDs)
+   - NCBI E-utilities retrieval by exact PMID (1,000 + 4,000)
+   - Deterministic seeded supplemental selection
+   - Fixed-size, sentence-based, and semantic clustering chunking
+   - `all-MiniLM-L6-v2` embeddings (384 dimensions)
 
 3. **Phase 2 — Knowledge graph**
    - Ingest papers, abstracts, chunks, entities, and semantic edges into Neo4j
@@ -47,9 +58,12 @@ graphrag-scientific-literature/
 │   ├── raw/          # downloaded source data, ignored by Git
 │   ├── processed/    # normalized records, ignored by Git
 │   ├── chunks/       # chunk outputs, ignored by Git
-│   └── evaluation/   # evaluation artifacts, ignored by Git
+│   ├── embeddings/   # 384-dim chunk embeddings, ignored by Git
+│   ├── manifests/    # selection and corpus provenance, ignored by Git
+│   └── evaluation/   # evaluation-only PubMedQA artifacts, ignored by Git
 ├── docs/
 │   ├── architecture.md
+│   ├── data_sources.md
 │   └── decisions.md
 ├── frontend/         # reserved for Phase 5 UI
 ├── notebooks/        # reserved for analysis notebooks
@@ -61,8 +75,14 @@ graphrag-scientific-literature/
 │   ├── config/
 │   │   ├── __init__.py
 │   │   └── settings.py
+│   ├── ingestion/
+│   ├── chunking/
+│   ├── embeddings/
+│   ├── visualization/
 │   ├── __init__.py
-│   └── logging.py
+│   ├── io.py
+│   ├── logging.py
+│   └── pipeline.py
 ├── tests/
 │   ├── integration/
 │   ├── evaluation/
@@ -83,14 +103,30 @@ Python 3.11 is required.
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e ".[phase1,dev]"
 ```
 
-Run Phase 0 checks:
+Run Phase 1:
+
+```powershell
+$env:NCBI_EMAIL = "you@example.org"
+python scripts/run_phase1.py
+```
+
+Run checks:
 
 ```powershell
 ruff check .
 pytest -m "not integration"
+```
+
+Live source checks are opt-in:
+
+```powershell
+$env:RUN_INTEGRATION_TESTS = "1"
+$env:NCBI_EMAIL = "you@example.org"
+pytest -m integration
 ```
 
 ## Configuration
@@ -106,11 +142,12 @@ Copy-Item .env.example .env
 Configuration is loaded from environment variables with the `GRAPHRAG_` prefix and `__` as the nested delimiter, for example:
 
 ```text
-GRAPHRAG_DATASET__ABSTRACT_SIZE=5000
+GRAPHRAG_DATASET__TOTAL_CORPUS_SIZE=5000
+GRAPHRAG_DATASET__SEED=42
 GRAPHRAG_EMBEDDING__DIMENSION=384
 ```
 
-Unprefixed compatibility aliases are supported for `HF_TOKEN`, `OPENAI_API_KEY`, and `NEO4J_PASSWORD`.
+Unprefixed compatibility aliases are supported for `HF_TOKEN`, `NCBI_API_KEY`, `NCBI_EMAIL`, `OPENAI_API_KEY`, and `NEO4J_PASSWORD`.
 
 ## Neo4j, APOC, and GDS
 
@@ -123,13 +160,10 @@ docker compose up -d
 
 The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`. These values are configurable in `.env` and were verified before being recorded; see `docs/decisions.md`.
 
-## Known Phase 1 blocker
-
-An unauthenticated preflight request to `alexaapo/scientific_papers` returned HTTP 401. The dataset is **not** being replaced. Phase 1 will document authentication requirements and handle failure explicitly.
-
 ## Documentation
 
-- `docs/architecture.md` — proposed system architecture and data flow
+- `docs/architecture.md` — system architecture and data flow
+- `docs/data_sources.md` — approved PubMedQA/NCBI sources, exact query, and selection procedure
 - `docs/decisions.md` — architecture decision records and version verification notes
 
 ## Git discipline

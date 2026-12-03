@@ -39,6 +39,8 @@ class PathSettings(BaseModel):
     raw_data_dir: Path | None = None
     processed_data_dir: Path | None = None
     chunks_dir: Path | None = None
+    embeddings_dir: Path | None = None
+    manifests_dir: Path | None = None
     evaluation_dir: Path | None = None
     reports_dir: Path | None = None
     docs_dir: Path | None = None
@@ -55,6 +57,10 @@ class PathSettings(BaseModel):
             self.processed_data_dir = self.data_dir / "processed"
         if self.chunks_dir is None:
             self.chunks_dir = self.data_dir / "chunks"
+        if self.embeddings_dir is None:
+            self.embeddings_dir = self.data_dir / "embeddings"
+        if self.manifests_dir is None:
+            self.manifests_dir = self.data_dir / "manifests"
         if self.evaluation_dir is None:
             self.evaluation_dir = self.data_dir / "evaluation"
         if self.reports_dir is None:
@@ -67,22 +73,40 @@ class PathSettings(BaseModel):
 
 
 class DatasetSettings(BaseModel):
-    """Source dataset and evaluation-question selection."""
+    """Approved Phase 1 data sources and deterministic corpus selection."""
 
-    source_dataset_id: str = "alexaapo/scientific_papers"
-    pubmed_subset: str = "pubmed"
-    abstract_size: int = Field(default=5000, gt=0)
-    qa_dataset_id: str = "qiaojin/PubMedQA"
-    qa_subset: str = "pqa_labeled"
-    qa_target_size: int = Field(default=200, gt=0)
+    pubmedqa_dataset_id: str = "qiaojin/PubMedQA"
+    pubmedqa_subset: str = "pqa_labeled"
+    pubmedqa_split: str = "train"
+    pubmedqa_eval_size: int = Field(default=1000, gt=0)
+    total_corpus_size: int = Field(default=5000, gt=0)
+    supplemental_size: int = Field(default=4000, gt=0)
+    pubmed_query_id: str = "clinical_human_trials_observational_2018_2024_v1"
+    pubmed_query: str = (
+        "((clinical trial[Publication Type]) OR (observational study[Publication Type]) OR "
+        "(randomized controlled trial[Publication Type])) AND humans[MeSH Terms] AND "
+        "hasabstract[text] AND English[lang] AND "
+        '("2018/01/01"[Date - Publication] : "2024/12/31"[Date - Publication])'
+    )
+    pubmed_pmid_range_width: int = Field(default=250000, gt=0, le=10_000_000)
+    pubmed_max_pmid: int = Field(default=50_000_000, gt=0)
+    pubmed_fetch_batch_size: int = Field(default=100, gt=0, le=200)
+    pubmed_tool: str = "sci_graphrag_phase1"
+    pubmed_email: str = ""
+    pubmed_api_key: SecretStr | None = None
+    pubmed_rate_limit: float = Field(default=3.0, gt=0.0, le=10.0)
     seed: int = 42
     cache_dir: Path | None = None
     hf_token: SecretStr | None = None
 
     @model_validator(mode="after")
-    def load_standard_token_alias(self) -> DatasetSettings:
+    def load_standard_token_aliases(self) -> DatasetSettings:
         if self.hf_token is None:
             self.hf_token = _secret_from_env("HF_TOKEN")
+        if self.pubmed_api_key is None:
+            self.pubmed_api_key = _secret_from_env("NCBI_API_KEY")
+        if not self.pubmed_email:
+            self.pubmed_email = os.getenv("NCBI_EMAIL", "")
         return self
 
 
@@ -205,8 +229,13 @@ class Settings(BaseSettings):
             raise ValueError("graph.embedding_dimension must match embedding.dimension")
         if self.chunking.fixed_overlap_tokens >= self.chunking.fixed_max_tokens:
             raise ValueError("chunking.fixed_overlap_tokens must be smaller than fixed_max_tokens")
-        if self.dataset.qa_target_size > self.dataset.abstract_size:
-            raise ValueError("dataset.qa_target_size cannot exceed dataset.abstract_size")
+        if self.dataset.pubmedqa_eval_size + self.dataset.supplemental_size != (
+            self.dataset.total_corpus_size
+        ):
+            raise ValueError(
+                "dataset.pubmedqa_eval_size + dataset.supplemental_size must equal "
+                "dataset.total_corpus_size"
+            )
         if any(k <= 0 for k in self.evaluation.recall_k_values):
             raise ValueError("evaluation.recall_k_values must contain positive integers")
         return self

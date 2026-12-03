@@ -57,6 +57,7 @@ def test_nested_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GRAPHRAG_CHUNKING__CLUSTERING_ALGORITHM", "hdbscan")
     monkeypatch.setenv("GRAPHRAG_LLM__PROVIDER", "openai")
     monkeypatch.setenv("GRAPHRAG_LLM__TEMPERATURE", "0.25")
+    monkeypatch.setenv("GRAPHRAG_LLM__TGI_MODEL", "biomed-tgi")
 
     settings = reload_settings()
 
@@ -66,6 +67,7 @@ def test_nested_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.chunking.clustering_algorithm == "hdbscan"
     assert settings.llm.provider == "openai"
     assert settings.llm.temperature == 0.25
+    assert settings.llm.tgi_model == "biomed-tgi"
 
 
 def test_standard_secret_aliases_are_supported(monkeypatch: pytest.MonkeyPatch) -> None:

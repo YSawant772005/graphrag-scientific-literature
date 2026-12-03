@@ -24,7 +24,11 @@ approximate, and entity extraction currently stores only the generic `ENTITY` ty
 [`docs/phase2_knowledge_graph.md`](docs/phase2_knowledge_graph.md) for measured limitations.
 
 Generated JSONL data, manifests, embeddings, and figures are local and ignored by Git.
-Phase 3–5 functionality is not implemented.
+Phase 3 retrieval and evidence-grounded answer generation are implemented. The live
+retrieval path is covered by an opt-in, read-only Neo4j integration test. Running actual
+generation still requires an available provider configured in `.env`; provider credentials
+and evaluation answers are never embedded in the graph or sent as retrieval context.
+Phases 4 and 5 are not implemented.
 
 ## Scope and roadmap
 
@@ -46,9 +50,10 @@ Phase 3–5 functionality is not implemented.
    - Ingest articles, semantic chunks, extracted entities, and approximate similarity edges
    - Create and validate the 384-dimensional cosine vector index
 
-4. **Phase 3 — Retrieval and generation**
-   - Hybrid vector + graph retrieval
-   - Configurable OpenAI/Ollama/TGI-style generation
+4. **Phase 3 — Retrieval and generation** *(implemented)*
+   - Vector retrieval with bounded shared-Entity graph expansion and transparent reranking
+   - Configurable OpenAI/Ollama/TGI-compatible answer generation
+   - Seeded PubMedQA retrieval comparison; generation requires a running configured provider
 
 5. **Phase 4 — Evaluation**
    - Recall@5, Recall@10, MRR, ROUGE-L, BERTScore
@@ -78,12 +83,14 @@ graphrag-scientific-literature/
 ├── reports/
 │   ├── figures/
 │   └── tables/
-├── scripts/          # reserved for runnable phase scripts
+├── scripts/          # Phase 1, Phase 2, and Phase 3 runners
 ├── src/sci_graphrag/
 │   ├── config/
 │   │   ├── __init__.py
 │   │   └── settings.py
 │   ├── graph/        # Neo4j schema, entity extraction, and Phase 2 ingestion
+│   ├── retrieval/    # vector search, shared-Entity expansion, ranking, comparison
+│   ├── generation/   # evidence-bounded OpenAI/Ollama/TGI-compatible generation
 │   ├── ingestion/
 │   ├── chunking/
 │   ├── embeddings/
@@ -102,7 +109,8 @@ graphrag-scientific-literature/
 └── pyproject.toml
 ```
 
-Directories reserved for later phases contain a `README.md` or `.gitkeep` to make their purpose explicit; no placeholder source modules were created.
+The evaluation runner compares vector-only and graph-expanded retrieval on a seeded
+PubMedQA sample. Phase 4 metric evaluation and the Phase 5 UI remain out of scope.
 
 ## Local setup
 
@@ -132,6 +140,20 @@ python -m pip install -e ".[phase2]"
 docker compose up -d neo4j
 python scripts/run_phase2.py
 ```
+
+Run the Phase 3 retrieval comparison after Phase 1, Phase 2, and the query embedding model
+are available:
+
+```powershell
+python scripts/run_phase3_evaluation.py --sample-size 10 --seed 42 --top-k 5
+```
+
+Add `--generate` to compare generated answers using the configured provider. The default
+provider is Ollama; OpenAI and TGI-compatible endpoints are also supported. Configure the
+provider, model, base URL, and any local API key through `.env`; the runner never changes
+providers automatically. Use `--output <path>` to save a JSON copy of the comparison.
+See [`docs/phase3_retrieval.md`](docs/phase3_retrieval.md) for the ranking method, provider
+configuration, and interpretation limits.
 
 Run checks:
 
@@ -186,6 +208,7 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 - `docs/architecture.md` — system architecture and data flow
 - `docs/data_sources.md` — approved PubMedQA/NCBI sources, exact query, and selection procedure
 - `docs/phase2_knowledge_graph.md` — graph schema, setup, ingestion, entities, vector index, and inspection queries
+- `docs/phase3_retrieval.md` — retrieval, graph expansion, ranking, generation, and comparison runner
 - `docs/decisions.md` — architecture decision records and version verification notes
 
 ## Git discipline

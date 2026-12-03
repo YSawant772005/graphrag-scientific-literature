@@ -163,8 +163,10 @@ ORDER BY r.cosine_similarity DESC
 LIMIT 20;
 ```
 
-The vector index is prepared for later vector search; Phase 2 does not implement query
-retrieval, graph expansion, answer generation, or evaluation.
+Phase 2 itself only builds the index and graph. Phase 3 now uses the index for read-only
+vector retrieval and expands candidates through shared `Entity` nodes; it does not modify
+the graph schema or data. See [`phase3_retrieval.md`](phase3_retrieval.md) for the query
+flow and its limitations.
 
 ## Validation and current execution status
 

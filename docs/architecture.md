@@ -1,11 +1,14 @@
 # Architecture
 
-This document describes the GraphRAG scientific-literature system. Phases 0 and 1 are
-implemented; later phases remain proposed and gated on explicit approval.
+This document describes the GraphRAG scientific-literature system. Phases 0–3 are
+implemented; Phase 4 evaluation metrics and the Phase 5 user interface remain unimplemented.
 
 ## System goal
 
-Answer research questions using a graph-augmented retrieval pipeline built from PubMed abstracts and PubMedQA question/answer pairs. The system should be reproducible, configurable, and auditable at every phase.
+Answer research questions using graph-augmented retrieval over PubMed abstracts.
+PubMedQA question/answer pairs are isolated evaluation data; only questions may be used
+by the Phase 3 retrieval comparison, and reference answers/context labels are never
+retrieval or generation context.
 
 ## High-level flow
 
@@ -30,7 +33,7 @@ flowchart LR
 | 0 | Empty repository | Project skeleton and checks | Python 3.11 only |
 | 1 | PubMedQA + NCBI E-utilities | Normalized records, chunks, embeddings | HF access / NCBI network |
 | 2 | Phase 1 artifacts | Neo4j graph and vector indices | Docker + Neo4j |
-| 3 | Graph + retriever | Retrieved contexts and answers | OpenAI or Ollama |
+| 3 | Graph + question | Retrieved contexts and evidence-grounded answers | Neo4j + configured LLM provider |
 | 4 | Answers + PubMedQA references | Recall@5/10, MRR, ROUGE-L, BERTScore | Local metric models |
 | 5 | Evaluation results | Tuned prompts and demo UI | Streamlit browser |
 
@@ -48,13 +51,15 @@ src/sci_graphrag/
 ├── embeddings/           # all-MiniLM-L6-v2 wrapper
 ├── visualization/        # chunk and cluster diagnostics
 ├── graph/                # Neo4j schema, entity extraction, Phase 2 ingestion
+├── retrieval/            # vector search, Entity expansion, reranking, comparison
+├── generation/           # provider-configured evidence-bounded answers
 ├── pipeline.py           # Phase 1 orchestration
 ├── io.py                 # JSONL/JSON/hash helpers
 ├── __init__.py
 └── logging.py            # idempotent package logger setup
 ```
 
-Later phases may add `retrieval/`, `generation/`, `evaluation/`, and `ui/` modules under the same package.
+Phase 4 may add metric evaluation and Phase 5 may add a UI under the same package.
 
 ## Configuration model
 
@@ -108,11 +113,20 @@ All strategies preserve paper, chunk, token-position, and sentence-position prov
 
 ## Retrieval and generation plan
 
-- Embed user questions with the same `all-MiniLM-L6-v2` model.
-- Retrieve top chunks by cosine similarity, then expand through `SIMILAR_TO` and entity relationships with bounded depth.
-- Deduplicate and rank contexts before prompting.
-- Use a configurable provider abstraction for OpenAI/Ollama/TGI-compatible endpoints.
-- Return answer plus cited PubMed IDs and retrieved chunk IDs for auditability.
+- Embed each question once using the existing `all-MiniLM-L6-v2` model; stored corpus
+  embeddings are reused.
+- Retrieve vector candidates from the existing 384-dimensional cosine index, then expand
+  through Chunk–Entity–Chunk `MENTIONS` paths (two relationships, maximum depth 2).
+- Keep vector seeds and graph additions separate, remove duplicate Chunk IDs, and rank
+  candidates with the documented equal-weight baseline in
+  [`docs/phase3_retrieval.md`](phase3_retrieval.md).
+- Generate structured answers through the configured OpenAI, Ollama, or TGI-compatible
+  provider. Validate citation Chunk IDs against the supplied evidence; return an explicit
+  insufficiency response when evidence is empty or the model says it is insufficient.
+- Retrieval and generation are separate components. Neither writes to Neo4j.
+- The diagnostic PubMedQA comparison selects 10 PMID-matched questions deterministically
+  (seed 42 by default). It uses the matched Article only as a retrieval-hit proxy; it does
+  not use `long_answer`, `final_decision`, or `context` as input.
 
 ## Evaluation plan
 

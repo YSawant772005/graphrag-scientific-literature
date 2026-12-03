@@ -49,7 +49,12 @@ class Neo4jSession(Protocol):
 class Neo4jDriver(Protocol):
     def verify_connectivity(self) -> None: ...
 
-    def session(self, *, database: str) -> Neo4jSession: ...
+    def session(
+        self,
+        *,
+        database: str,
+        default_access_mode: Any | None = None,
+    ) -> Neo4jSession: ...
 
     def close(self) -> None: ...
 
@@ -99,6 +104,21 @@ class Neo4jConnection:
             raise Neo4jConnectionError("Neo4j connection has not been opened.")
         return self._driver.session(database=self.settings.database)
 
+    def read_session(self) -> Neo4jSession:
+        """Open a Neo4j session that routes queries as read-only."""
+        if self._driver is None:
+            raise Neo4jConnectionError("Neo4j connection has not been opened.")
+        try:
+            from neo4j import READ_ACCESS
+        except ImportError as exc:
+            raise Neo4jConnectionError(
+                "The Neo4j Python driver is unavailable; install the Phase 2 extra."
+            ) from exc
+        return self._driver.session(
+            database=self.settings.database,
+            default_access_mode=READ_ACCESS,
+        )
+
     def close(self) -> None:
         """Close the driver and release its connection pool."""
         if self._driver is not None:
@@ -112,6 +132,7 @@ class Neo4jGraphStore:
     def __init__(self, connection: Neo4jConnection, settings: GraphSettings) -> None:
         self.connection = connection
         self.settings = settings
+        self._resolved_vector_query_mode: str | None = None
         self._validate_identifier(settings.vector_index_name)
 
     @staticmethod
@@ -237,6 +258,142 @@ class Neo4jGraphStore:
                     "SEMANTIC_SIMILAR relationships must exceed the configured threshold."
                 )
         return self._write_rows(query, rows)
+
+    def _vector_search_mode(self, session: Neo4jSession) -> str:
+        configured_mode = self.settings.vector_query_mode
+        if configured_mode != "auto":
+            return configured_mode
+        if self._resolved_vector_query_mode is not None:
+            return self._resolved_vector_query_mode
+
+        result = session.run(
+            "CALL dbms.components() YIELD name, versions WHERE name = 'Cypher' RETURN versions"
+        ).single()
+        versions = result.get("versions", []) if result is not None else []
+        self._resolved_vector_query_mode = "cypher25" if "25" in versions else "legacy"
+        return self._resolved_vector_query_mode
+
+    def vector_search(
+        self,
+        embedding: Sequence[float],
+        *,
+        top_k: int,
+    ) -> list[dict[str, Any]]:
+        """Return nearest Chunk records using the configured read-only vector search."""
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
+            raise GraphValidationError("top_k must be a positive integer.")
+        if top_k > 2_147_483_647:
+            raise GraphValidationError("top_k exceeds Neo4j's supported integer range.")
+        if not isinstance(embedding, Sequence) or isinstance(embedding, (str, bytes)):
+            raise GraphValidationError("Query embedding must be a numeric sequence.")
+        if len(embedding) != self.settings.embedding_dimension:
+            raise GraphValidationError(
+                f"Query embedding must contain {self.settings.embedding_dimension} values."
+            )
+        if not all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            for value in embedding
+        ):
+            raise GraphValidationError("Query embedding values must be finite numbers.")
+
+        parameters = {
+            "embedding": [float(value) for value in embedding],
+            "top_k": top_k,
+            "index_name": self.settings.vector_index_name,
+        }
+        try:
+            from neo4j.exceptions import Neo4jError
+        except ImportError as exc:
+            raise Neo4jConnectionError(
+                "The Neo4j Python driver is unavailable; install the Phase 2 extra."
+            ) from exc
+
+        try:
+            with self.connection.read_session() as session:
+                mode = self._vector_search_mode(session)
+                if mode == "cypher25":
+                    query = f"""
+                    CYPHER 25
+                    MATCH (c:Chunk)
+                    SEARCH c IN (
+                      VECTOR INDEX {self.settings.vector_index_name}
+                      FOR $embedding
+                      LIMIT $top_k
+                    )
+                    SCORE AS score
+                    RETURN c.chunk_id AS chunk_id, c.article_id AS article_id,
+                           c.text AS text, c.embedding AS embedding, score
+                    ORDER BY score DESC
+                    """
+                else:
+                    query = """
+                    CALL db.index.vector.queryNodes($index_name, $top_k, $embedding)
+                    YIELD node, score
+                    RETURN node.chunk_id AS chunk_id, node.article_id AS article_id,
+                           node.text AS text, node.embedding AS embedding, score
+                    ORDER BY score DESC
+                    """
+                return [record.data() for record in session.run(query, parameters)]
+        except Neo4jError as exc:
+            LOGGER.error("Neo4j vector search failed (%s).", type(exc).__name__)
+            raise Neo4jConnectionError("Neo4j vector search failed.") from exc
+
+    def expand_chunks_by_entities(
+        self,
+        seed_chunk_ids: Sequence[str],
+        *,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Find non-seed Chunks two relationships away through shared Entity nodes."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise GraphValidationError("Expansion limit must be a positive integer.")
+        if limit > 2_147_483_647:
+            raise GraphValidationError("Expansion limit exceeds Neo4j's supported integer range.")
+        if not isinstance(seed_chunk_ids, Sequence) or isinstance(seed_chunk_ids, (str, bytes)):
+            raise GraphValidationError("Seed Chunk IDs must be a sequence of strings.")
+        if any(not isinstance(chunk_id, str) or not chunk_id for chunk_id in seed_chunk_ids):
+            raise GraphValidationError("Seed Chunk IDs must be non-empty strings.")
+        seed_ids = list(dict.fromkeys(seed_chunk_ids))
+        if not seed_ids:
+            return []
+
+        query = """
+        MATCH (seed:Chunk)
+        WHERE seed.chunk_id IN $seed_ids
+        MATCH (seed)-[:MENTIONS]->(entity:Entity)<-[:MENTIONS]-(candidate:Chunk)
+        WHERE NOT candidate.chunk_id IN $seed_ids
+        WITH candidate,
+             collect(DISTINCT entity.name) AS shared_entities,
+             collect(DISTINCT seed.chunk_id) AS source_seed_ids
+        RETURN candidate.chunk_id AS chunk_id,
+               candidate.article_id AS article_id,
+               candidate.text AS text,
+               candidate.embedding AS embedding,
+               shared_entities,
+               source_seed_ids,
+               size(shared_entities) AS shared_entity_count,
+               2 AS graph_distance
+        ORDER BY shared_entity_count DESC, candidate.chunk_id
+        LIMIT $limit
+        """
+        try:
+            from neo4j.exceptions import Neo4jError
+        except ImportError as exc:
+            raise Neo4jConnectionError(
+                "The Neo4j Python driver is unavailable; install the Phase 2 extra."
+            ) from exc
+
+        try:
+            with self.connection.read_session() as session:
+                return [
+                    record.data()
+                    for record in session.run(query, {"seed_ids": seed_ids, "limit": limit})
+                ]
+        except Neo4jError as exc:
+            LOGGER.error("Neo4j entity expansion failed (%s).", type(exc).__name__)
+            raise Neo4jConnectionError("Neo4j entity expansion failed.") from exc
 
     def ensure_vector_index(self) -> dict[str, Any]:
         """Create the vector index and wait until Neo4j reports it ONLINE."""

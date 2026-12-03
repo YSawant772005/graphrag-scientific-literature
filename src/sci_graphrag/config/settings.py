@@ -177,6 +177,7 @@ class LLMSettings(BaseModel):
     ollama_model: str = "llama3.1"
     ollama_base_url: str = "http://localhost:11434"
     tgi_base_url: str = "http://localhost:8080"
+    tgi_model: str = "tgi"
     api_key: SecretStr | None = None
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, gt=0)

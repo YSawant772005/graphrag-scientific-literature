@@ -51,6 +51,9 @@ class FakeSession:
     def __init__(self) -> None:
         self.queries: list[tuple[str, Mapping[str, Any]]] = []
         self.knn_rows: list[Mapping[str, Any]] = []
+        self.vector_rows: list[Mapping[str, Any]] = []
+        self.expansion_rows: list[Mapping[str, Any]] = []
+        self.cypher_versions = ["5", "25"]
         self.index_rows: list[Mapping[str, Any]] = [
             {
                 "name": "chunk_embedding",
@@ -77,6 +80,12 @@ class FakeSession:
     def run(self, query: str, parameters: Mapping[str, Any] | None = None) -> FakeResult:
         params = parameters or {}
         self.queries.append((query, params))
+        if "dbms.components()" in query:
+            return FakeResult([{"versions": self.cypher_versions}])
+        if "SEARCH c IN" in query or "queryNodes" in query:
+            return FakeResult(self.vector_rows)
+        if "shared_entities" in query:
+            return FakeResult(self.expansion_rows)
         if "SHOW VECTOR INDEXES" in query:
             return FakeResult(self.index_rows)
         if "gds.graph.project" in query:
@@ -98,13 +107,21 @@ class FakeDriver:
         self.session_instance = FakeSession()
         self.fail_connectivity = fail_connectivity
         self.closed = False
+        self.access_modes: list[Any] = []
 
     def verify_connectivity(self) -> None:
         if self.fail_connectivity:
             raise OSError("connection refused")
 
-    def session(self, *, database: str) -> FakeSession:
+    def session(
+        self,
+        *,
+        database: str,
+        default_access_mode: Any | None = None,
+    ) -> FakeSession:
         assert database == "neo4j"
+        if default_access_mode is not None:
+            self.access_modes.append(default_access_mode)
         return self.session_instance
 
     def close(self) -> None:
@@ -148,6 +165,89 @@ def test_session_requires_open_connection() -> None:
 
     with pytest.raises(Neo4jConnectionError, match="has not been opened"):
         connection.session()
+
+    with pytest.raises(Neo4jConnectionError, match="has not been opened"):
+        connection.read_session()
+
+
+def test_vector_search_uses_read_only_cypher25_query() -> None:
+    driver = FakeDriver()
+    driver.session_instance.vector_rows = [
+        {
+            "chunk_id": "1:semantic:0000",
+            "article_id": "pmid:1",
+            "text": "evidence",
+            "embedding": [0.1] * 384,
+            "score": 1.0,
+        }
+    ]
+    store, _ = _store(driver=driver)
+
+    rows = store.vector_search([0.1] * 384, top_k=1)
+
+    assert rows[0]["chunk_id"] == "1:semantic:0000"
+    assert driver.access_modes[-1] == "READ"
+    query = next(query for query, _ in driver.session_instance.queries if "SEARCH c IN" in query)
+    assert "CYPHER 25" in query
+    assert "VECTOR INDEX chunk_embedding" in query
+
+
+def test_auto_vector_search_falls_back_when_cypher25_is_unavailable() -> None:
+    driver = FakeDriver()
+    driver.session_instance.cypher_versions = ["5"]
+    store, _ = _store(driver=driver)
+
+    store.vector_search([0.1] * 384, top_k=1)
+
+    assert any("queryNodes" in query for query, _ in driver.session_instance.queries)
+    assert not any("SEARCH c IN" in query for query, _ in driver.session_instance.queries)
+    assert driver.access_modes[-1] == "READ"
+
+
+@pytest.mark.parametrize(
+    ("embedding", "top_k", "message"),
+    [
+        ([0.1] * 383, 1, "384 values"),
+        ([float("nan")] + [0.1] * 383, 1, "finite numbers"),
+        ([0.1] * 384, 0, "positive integer"),
+    ],
+)
+def test_vector_search_rejects_invalid_inputs(
+    embedding: list[float],
+    top_k: int,
+    message: str,
+) -> None:
+    store, driver = _store()
+
+    with pytest.raises(GraphValidationError, match=message):
+        store.vector_search(embedding, top_k=top_k)
+
+    assert not driver.session_instance.queries
+
+
+def test_entity_expansion_is_read_only_and_limited_to_shared_entities() -> None:
+    driver = FakeDriver()
+    driver.session_instance.expansion_rows = [
+        {
+            "chunk_id": "2:semantic:0000",
+            "article_id": "pmid:2",
+            "text": "related evidence",
+            "embedding": [0.1] * 384,
+            "shared_entities": ["cancer"],
+            "source_seed_ids": ["1:semantic:0000"],
+            "shared_entity_count": 1,
+            "graph_distance": 2,
+        }
+    ]
+    store, _ = _store(driver=driver)
+
+    rows = store.expand_chunks_by_entities(["1:semantic:0000"], limit=5)
+
+    assert rows[0]["graph_distance"] == 2
+    assert driver.access_modes[-1] == "READ"
+    query, parameters = driver.session_instance.queries[-1]
+    assert "(seed)-[:MENTIONS]->(entity:Entity)<-[:MENTIONS]-(candidate:Chunk)" in query
+    assert parameters == {"seed_ids": ["1:semantic:0000"], "limit": 5}
 
 
 def test_schema_and_node_writes_use_unwind_merge_and_transactions() -> None:

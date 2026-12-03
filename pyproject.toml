@@ -1,0 +1,90 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sci-graphrag"
+version = "0.0.1"
+description = "GraphRAG system for scientific literature using PubMed abstracts and Neo4j"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+authors = [{ name = "YSawant772005" }]
+dependencies = [
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.16,<3",
+    "python-dotenv>=1.0,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<10",
+    "pytest-cov>=5,<7",
+    "ruff>=0.8,<1",
+]
+
+# Phase 1–5 dependencies are declared in extras so Phase 0 stays lightweight.
+# Exact pins will be finalized when each phase is implemented and tested.
+phase1 = [
+    "datasets>=3,<5",
+    "numpy>=1.26,<2",
+    "pandas>=2.1,<3",
+    "scikit-learn>=1.4,<2",
+    "matplotlib>=3.8,<4",
+    "plotly>=5.20,<7",
+    "sentence-transformers>=3,<6",
+]
+phase2 = [
+    "neo4j>=5.20,<7",
+    "scispacy>=0.6,<0.7",
+    "nmslib-metabrainz==2.1.3",
+]
+phase3 = [
+    "openai>=1,<3",
+    "ollama>=0.4,<1",
+]
+phase4 = [
+    "rouge-score>=0.1,<1",
+    "bert-score>=0.3,<1",
+]
+phase5 = [
+    "streamlit>=1.30,<2",
+    "pyvis>=0.3,<1",
+    "networkx>=3,<4",
+]
+all = [
+    "datasets>=3,<5",
+    "numpy>=1.26,<2",
+    "pandas>=2.1,<3",
+    "scikit-learn>=1.4,<2",
+    "matplotlib>=3.8,<4",
+    "plotly>=5.20,<7",
+    "sentence-transformers>=3,<6",
+    "neo4j>=5.20,<7",
+    "scispacy>=0.6,<0.7",
+    "nmslib-metabrainz==2.1.3",
+    "openai>=1,<3",
+    "ollama>=0.4,<1",
+    "rouge-score>=0.1,<1",
+    "bert-score>=0.3,<1",
+    "streamlit>=1.30,<2",
+    "pyvis>=0.3,<1",
+    "networkx>=3,<4",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "integration: requires external infrastructure such as a running Neo4j instance",
+    "evaluation: evaluation-specific tests or metric checks",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -1,4 +1,4 @@
-"""Answer, sufficiency, claim verification, and citation rendering."""
+"""Structured answer, sufficiency, claim verification, and citation rendering."""
 
 from __future__ import annotations
 
@@ -11,92 +11,79 @@ from app.utils.formatting import (
     article_titles_from_subgraph,
     build_citation_summary,
     chunk_lookup,
-    format_score,
+    format_pmid,
     safe_text,
 )
 from app.utils.state import set_evidence_focus
-from sci_graphrag.generation import AnswerClaim, VerificationStatus
-
-_STATUS_BADGES: dict[VerificationStatus, str] = {
-    "SUPPORTED": "✅ SUPPORTED",
-    "CONTRADICTED": "⛔ CONTRADICTED",
-    "NOT_ESTABLISHED": "⚠️ NOT ESTABLISHED",
-}
+from sci_graphrag.generation import AnswerClaim
 
 
-def _render_claim_passage_buttons(
-    chunk_ids: tuple[str, ...],
-    *,
-    claim_index: int,
-    role_prefix: str,
-    lookup: dict[str, object],
-    article_titles: dict[str, str],
-) -> None:
-    for chunk_id in chunk_ids:
-        chunk = lookup.get(chunk_id)
-        if chunk is None:
-            st.caption(f"Unverified reference: `{chunk_id}` (not in retrieved chunks)")
-            continue
-        article_id = getattr(chunk, "article_id", "")
-        title = article_titles.get(article_id)
-        label = f"Inspect {role_prefix} · PMID {article_id}"
-        if title:
-            st.caption(
-                f"{role_prefix.title()} source: **PMID {article_id}** · `{chunk_id}` — "
-                f"{safe_text(title, limit=90)}"
-            )
-        else:
-            st.caption(f"{role_prefix.title()} source: **PMID {article_id}** · `{chunk_id}`")
-        if st.button(
-            label,
-            key=f"inspect-{role_prefix}-{claim_index}-{chunk_id}",
-        ):
-            if set_evidence_focus(st.session_state, chunk_id):
-                st.rerun()
+def _format_pmid_tags(chunk_ids: tuple[str, ...], lookup: dict[str, object]) -> str:
+    pmids: list[str] = []
+    for cid in chunk_ids:
+        chunk = lookup.get(cid)
+        if chunk is not None:
+            aid = getattr(chunk, "article_id", "")
+            if aid and aid not in pmids:
+                pmids.append(aid)
+    return ", ".join(format_pmid(aid) for aid in pmids)
 
 
-def _render_claims(
+def _render_structured_claims(
     claims: tuple[AnswerClaim, ...],
     retrieval: RetrievalOutcome,
-    subgraph: GraphSubgraph | None,
 ) -> None:
-    if not claims:
-        return
     lookup = chunk_lookup(retrieval.chunks)
-    article_titles = article_titles_from_subgraph(subgraph)
-    st.markdown("**Claim-by-claim evidence verification**")
-    for index, claim in enumerate(claims, start=1):
-        badge = _STATUS_BADGES.get(claim.verification_status, claim.verification_status)
-        with st.container(border=True):
-            st.markdown(f"**Claim {index} · {badge}**")
-            if claim.verification_status == "SUPPORTED":
-                st.markdown(claim.claim_text)
-            else:
+    supported = [c for c in claims if c.verification_status == "SUPPORTED"]
+    excluded = [c for c in claims if c.verification_status != "SUPPORTED"]
+
+    st.markdown("#### Key Findings")
+    if supported:
+        for index, claim in enumerate(supported, start=1):
+            pmid_tags = _format_pmid_tags(claim.supporting_chunk_ids, lookup)
+            suffix = f" *({pmid_tags})*" if pmid_tags else ""
+            row_cols = st.columns([5.2, 1.3])
+            row_cols[0].markdown(f"{index}. {claim.claim_text}{suffix}")
+            first_cid = next(
+                (cid for cid in claim.supporting_chunk_ids if cid in lookup),
+                None,
+            )
+            if first_cid is not None:
+                if row_cols[1].button(
+                    "Source",
+                    key=f"inspect-supporting-{index}-{first_cid}",
+                    width="stretch",
+                    help=f"Highlight passage {first_cid}",
+                ):
+                    if set_evidence_focus(st.session_state, first_cid):
+                        st.rerun()
+    else:
+        st.info(
+            "No factual claims could be verified from the retrieved abstracts for this question."
+        )
+
+    if excluded:
+        st.markdown("#### Excluded or Conflicting Claims")
+        for index, claim in enumerate(excluded, start=1):
+            with st.container(border=True):
                 st.warning(
                     f"Excluded from established findings ({claim.verification_status}): "
                     f"{claim.claim_text}"
                 )
-            if claim.explanation:
-                st.caption(claim.explanation)
-            if claim.supporting_chunk_ids:
-                _render_claim_passage_buttons(
-                    claim.supporting_chunk_ids,
-                    claim_index=index,
-                    role_prefix="supporting",
-                    lookup=lookup,
-                    article_titles=article_titles,
-                )
-            if claim.contradicting_chunk_ids:
-                _render_claim_passage_buttons(
-                    claim.contradicting_chunk_ids,
-                    claim_index=index,
-                    role_prefix="contradicting",
-                    lookup=lookup,
-                    article_titles=article_titles,
-                )
+                if claim.explanation:
+                    st.caption(claim.explanation)
+                inspect_ids = claim.contradicting_chunk_ids or claim.supporting_chunk_ids
+                first_cid = next((cid for cid in inspect_ids if cid in lookup), None)
+                if first_cid is not None:
+                    if st.button(
+                        "Inspect passage",
+                        key=f"inspect-excluded-{index}-{first_cid}",
+                    ):
+                        if set_evidence_focus(st.session_state, first_cid):
+                            st.rerun()
 
 
-def _render_citations(
+def _render_sources(
     outcome: GenerationOutcome,
     retrieval: RetrievalOutcome,
     subgraph: GraphSubgraph | None,
@@ -105,30 +92,33 @@ def _render_citations(
         return
     summary = build_citation_summary(outcome.answer, retrieval.chunks)
     if not summary.has_citations:
-        st.caption("The verified answer did not cite a specific retrieved chunk.")
         return
 
-    st.markdown("**Verified source passages**")
+    st.markdown("#### Sources Cited")
     article_titles = article_titles_from_subgraph(subgraph)
+    seen_articles: set[str] = set()
     for view in summary.verified:
         chunk = view.chunk
-        if chunk is None:
+        if chunk is None or chunk.article_id in seen_articles:
             continue
+        seen_articles.add(chunk.article_id)
         title = view.citation.article_title or article_titles.get(chunk.article_id)
-        st.markdown(f"**PMID {chunk.article_id}** · `{chunk.chunk_id}`")
-        if title:
-            st.text(safe_text(title, limit=120))
-        st.caption(safe_text(chunk.text, limit=280))
-        if st.button(
-            f"Show passage · PMID {chunk.article_id}",
+        label = safe_text(title, limit=95) if title else f"Article {chunk.article_id}"
+        src_cols = st.columns([5.2, 1.3])
+        src_cols[0].markdown(f"- **{label}** · `{format_pmid(chunk.article_id)}`")
+        if src_cols[1].button(
+            "View",
             key=f"show-citation-{chunk.chunk_id}",
+            width="stretch",
+            help=f"Open passage {chunk.chunk_id}",
         ):
             if set_evidence_focus(st.session_state, chunk.chunk_id):
                 st.rerun()
+
     if summary.unverified_count:
         st.error(
-            "The provider returned citation references that did not match the retrieved "
-            "evidence. Those references are not displayed as valid citations."
+            f"{summary.unverified_count} invalid citation reference(s) were blocked because "
+            "they did not match retrieved evidence."
         )
 
 
@@ -137,15 +127,14 @@ def render_answer(
     retrieval: RetrievalOutcome | None,
     subgraph: GraphSubgraph | None = None,
 ) -> bool:
-    """Render the answer panel and return whether a generation retry was requested."""
+    """Render a clean, structured scientific answer with claim verification."""
     st.subheader("Answer")
     if retrieval is None:
-        st.info("Ask a question to retrieve evidence and generate an answer.")
         return False
 
     retry_requested = False
     if generation is None:
-        st.info("Retrieval is complete. Answer generation has not been attempted for this result.")
+        st.info("Retrieval complete. Click below to generate a verified answer.")
     elif generation.answer is None:
         if generation.attempted:
             st.warning(generation.message)
@@ -158,19 +147,18 @@ def render_answer(
         if verification is not None and verification.claims:
             if verification.overall_status == "SUPPORTED" and answer.sufficient_evidence:
                 st.success(
-                    f"Verified evidence: {verification.supported_count} claim(s) supported.",
+                    f"Verified against retrieved PubMed evidence "
+                    f"({verification.supported_count} claim(s) supported).",
                     icon="✅",
                 )
             elif verification.overall_status == "CONFLICTING":
                 st.error(
-                    "Conflicting or contradicted claims detected. Contradicted claims are "
-                    "excluded from the established answer below.",
+                    "Conflicting or contradicted claims detected. Excluded claims are shown below.",
                     icon="⛔",
                 )
             elif verification.overall_status == "PARTIALLY_SUPPORTED":
                 st.warning(
-                    "Partial evidence support: unsupported claims were excluded from the "
-                    "established answer below.",
+                    "Partial support: unverified claims were excluded from Key Findings.",
                     icon="⚠️",
                 )
             else:
@@ -182,36 +170,23 @@ def render_answer(
             cols[0].metric("Supported claims", verification.supported_count)
             cols[1].metric("Contradicted claims", verification.contradicted_count)
             cols[2].metric("Not established", verification.not_established_count)
-        elif answer.sufficient_evidence:
-            st.success("The model reported sufficient evidence for this answer.", icon="✅")
+            _render_structured_claims(answer.claims, retrieval)
         else:
-            st.warning(
-                "The model reported that the retrieved evidence is insufficient for a "
-                "reliable answer.",
-                icon="⚠️",
-            )
+            if answer.sufficient_evidence:
+                st.success("Supported by retrieved PubMed evidence.", icon="✅")
+            else:
+                st.warning("Insufficient evidence in the retrieved abstracts.", icon="⚠️")
+            st.markdown(answer.answer)
 
-        st.markdown(answer.answer)
-        st.caption(
-            f"Provider: {answer.provider} · Model: {answer.model} · "
-            f"Sufficient evidence: {answer.sufficient_evidence}"
-        )
-        _render_claims(answer.claims, retrieval, subgraph)
-        _render_citations(generation, retrieval, subgraph)
+        _render_sources(generation, retrieval, subgraph)
 
     if retrieval.chunks and (generation is None or not generation.has_answer):
         retry_requested = st.button(
             "Generate answer from these chunks",
             key="generate_answer_button",
-            help="Calls the configured LLM provider again using the retrieved evidence.",
+            type="primary",
         )
 
-    if retrieval.chunks:
-        st.caption(
-            f"Retrieved {len(retrieval.chunks)} chunk(s) across "
-            f"{retrieval.article_count} article(s) in {retrieval.elapsed_seconds:.2f}s · "
-            f"Top rerank score: {format_score(retrieval.chunks[0].rerank_score)}"
-        )
     return retry_requested
 
 

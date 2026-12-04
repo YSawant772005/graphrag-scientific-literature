@@ -6,7 +6,11 @@ from app.services.generation_service import GenerationOutcome
 from app.services.graph_service import GraphSubgraph
 from app.services.query_decomposition import QueryDecompositionResult
 from app.services.retrieval_service import RetrievalOptions, RetrievalOutcome
-from app.utils.formatting import build_citation_summary, deduplicate_display_chunks
+from app.utils.formatting import (
+    build_citation_summary,
+    deduplicate_display_chunks,
+    format_pmid,
+)
 from app.utils.state import (
     clear_results,
     ensure_session_state,
@@ -211,3 +215,56 @@ def test_evidence_focus_accepts_only_currently_retrieved_chunks() -> None:
     assert set_evidence_focus(state, chunk.chunk_id) is True
     assert state["evidence_focus_chunk_id"] == chunk.chunk_id
     assert set_evidence_focus(state, "not-retrieved") is False
+
+
+def test_history_panel_uses_on_click_callback_for_restore(monkeypatch) -> None:
+    from contextlib import nullcontext
+
+    from app.components import history_panel
+
+    chunk = make_chunk()
+    retrieval = RetrievalOutcome(
+        result=make_result([chunk]),
+        options=RetrievalOptions(mode="graph", top_k=7),
+        elapsed_seconds=0.1,
+        duplicates_removed=0,
+    )
+    generation = GenerationOutcome(
+        answer=None,
+        provider_available=False,
+        message="unavailable",
+        provider="ollama",
+        model="llama3.1",
+    )
+    state: dict[str, object] = {}
+    ensure_session_state(state)
+    store_search_results(
+        state,
+        query="Test question",
+        options=RetrievalOptions(mode="graph", top_k=7),
+        retrieval=retrieval,
+        generation=generation,
+    )
+
+    button_calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(history_panel.st, "expander", lambda *_args, **_kwargs: nullcontext())
+    monkeypatch.setattr(history_panel.st, "markdown", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(history_panel.st, "caption", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        history_panel.st,
+        "button",
+        lambda label, **kwargs: button_calls.append({"label": label, **kwargs}) or False,
+    )
+
+    history_panel.render_search_history(state)
+
+    assert len(button_calls) == 1
+    assert button_calls[0]["on_click"] is restore_search_history
+    assert button_calls[0]["args"] == (state, state["search_history"][0])
+
+
+def test_format_pmid_avoids_duplicate_prefix() -> None:
+    assert format_pmid("pmid:21881325") == "PMID 21881325"
+    assert format_pmid("PMID:21881325") == "PMID 21881325"
+    assert format_pmid("21881325") == "PMID 21881325"

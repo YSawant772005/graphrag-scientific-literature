@@ -20,6 +20,14 @@ def safe_text(value: object, *, limit: int | None = None) -> str:
     return text
 
 
+def format_pmid(article_id: str) -> str:
+    """Format an Article identifier cleanly as ``PMID <id>`` without doubling prefixes."""
+    cleaned = article_id.strip()
+    if cleaned.casefold().startswith("pmid:"):
+        cleaned = cleaned[5:].strip()
+    return f"PMID {cleaned}"
+
+
 def format_score(value: float | None, *, digits: int = 4) -> str:
     """Format a numeric score without pretending missing values are zero."""
     if value is None:
@@ -134,6 +142,7 @@ __all__ = [
     "build_citation_summary",
     "chunk_lookup",
     "deduplicate_display_chunks",
+    "format_pmid",
     "format_score",
     "group_chunks_by_article",
     "safe_text",

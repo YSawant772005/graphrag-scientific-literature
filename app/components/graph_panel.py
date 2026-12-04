@@ -16,12 +16,8 @@ def render_graph_panel(
     retrieval: RetrievalOutcome | None,
 ) -> None:
     """Render the current result's persisted Article–Chunk–Entity subgraph."""
-    st.subheader("Knowledge graph")
     if retrieval is None:
-        st.info(
-            "Run a search to load the Article–Chunk–Entity subgraph connected to the "
-            "retrieved evidence."
-        )
+        st.info("Run a search to explore the Article–Chunk–Entity subgraph.")
         return
     if graph_error:
         st.warning(graph_error, icon="⚠️")
@@ -38,8 +34,9 @@ def render_graph_panel(
     columns[3].metric("Chunks", counts["chunk"])
     columns[4].metric("Entities", counts["entity"])
 
+    control_cols = st.columns(2)
     chunk_node_ids = [node.node_id for node in subgraph.nodes if node.kind == "chunk"]
-    focused_node_id = st.selectbox(
+    focused_node_id = control_cols[0].selectbox(
         "Focus a chunk",
         options=["All retrieved chunks", *chunk_node_ids],
         key="graph_focus_chunk",
@@ -48,7 +45,7 @@ def render_graph_panel(
     focused_node_id = None if focused_node_id == "All retrieved chunks" else focused_node_id
 
     nodes_by_id = {node.node_id: node for node in subgraph.nodes}
-    selected_node_id = st.selectbox(
+    selected_node_id = control_cols[1].selectbox(
         "Inspect a node",
         options=[None, *nodes_by_id],
         format_func=lambda node_id: (
@@ -64,8 +61,8 @@ def render_graph_panel(
         options=list(RELATIONSHIPS),
         default=list(RELATIONSHIPS),
         help=(
-            "HAS_CHUNK links Articles to their Chunks; MENTIONS links Chunks to extracted "
-            "Entities; SEMANTIC_SIMILAR links Chunks with persisted similarity edges."
+            "HAS_CHUNK links Articles to Chunks; MENTIONS links Chunks to Entities; "
+            "SEMANTIC_SIMILAR links Chunks with persisted similarity edges."
         ),
     )
     figure = create_figure(
@@ -76,25 +73,17 @@ def render_graph_panel(
     if figure is None:
         st.info("No nodes are visible with the selected relationship filters.")
         return
-    st.plotly_chart(figure, use_container_width=True)
-    st.caption(
-        "This view is query-scoped: only the current result's Articles, Chunks, Entities, "
-        "and persisted relationships are shown. It never loads the full graph."
-    )
+    st.plotly_chart(figure, width="stretch")
+
     if selected_node_id is not None:
         selected_node = nodes_by_id[selected_node_id]
-        st.markdown("**Selected node details**")
-        st.text(f"{selected_node.kind.title()} · {selected_node.label}")
-        st.code(selected_node.node_id, language=None)
-        if selected_node.detail:
-            st.text(selected_node.detail)
-    if subgraph.truncated:
-        st.caption(
-            "The entity list reached the display cap. Narrow the question or reduce top-k "
-            "to inspect a smaller subgraph."
-        )
+        with st.container(border=True):
+            st.markdown(f"**{selected_node.kind.title()} · {selected_node.label}**")
+            st.code(selected_node.node_id, language=None)
+            if selected_node.detail:
+                st.caption(selected_node.detail)
 
-    with st.expander("Inspect graph data"):
+    with st.expander("Graph data tables"):
         chunk_entities: dict[str, list[str]] = {
             node.node_id.removeprefix("chunk:"): []
             for node in subgraph.nodes
@@ -129,7 +118,7 @@ def render_graph_panel(
                 for node in subgraph.nodes
             ],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
         st.markdown("**Relationships**")
         st.dataframe(
@@ -143,7 +132,7 @@ def render_graph_panel(
                 for edge in subgraph.edges
             ],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
 
 

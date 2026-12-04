@@ -11,20 +11,20 @@ import plotly.graph_objects as go
 from app.services.graph_service import GraphSubgraph
 
 NODE_COLORS: dict[str, str] = {
-    "article": "#264653",
-    "chunk": "#2a9d8f",
-    "entity": "#e9c46a",
+    "article": "#38BDF8",
+    "chunk": "#10B981",
+    "entity": "#F59E0B",
 }
-NODE_SIZES: dict[str, int] = {"article": 20, "chunk": 15, "entity": 10}
+NODE_SIZES: dict[str, int] = {"article": 22, "chunk": 16, "entity": 11}
 NODE_LABELS: dict[str, str] = {
     "article": "Article",
     "chunk": "Chunk",
     "entity": "Entity",
 }
 RELATIONSHIP_COLORS: dict[str, str] = {
-    "HAS_CHUNK": "#8d99ae",
-    "MENTIONS": "#457b9d",
-    "SEMANTIC_SIMILAR": "#6a994e",
+    "HAS_CHUNK": "#64748B",
+    "MENTIONS": "#38BDF8",
+    "SEMANTIC_SIMILAR": "#34D399",
 }
 RELATIONSHIP_DASHES: dict[str, str] = {
     "HAS_CHUNK": "solid",
@@ -113,14 +113,14 @@ def create_figure(
                 mode="lines",
                 line={
                     "color": RELATIONSHIP_COLORS[relationship],
-                    "width": 1.4,
+                    "width": 1.6,
                     "dash": RELATIONSHIP_DASHES[relationship],
                 },
                 hoverinfo="text",
                 text=hover,
                 name=relationship,
                 legendgroup="relationships",
-                opacity=0.35 if focused_nodes else 1.0,
+                opacity=0.35 if focused_nodes else 0.85,
             )
         )
 
@@ -139,14 +139,14 @@ def create_figure(
                         for node_id in node_ids
                     ],
                     "color": NODE_COLORS[kind],
-                    "line": {"color": "#ffffff", "width": 1.5},
+                    "line": {"color": "#0F172A", "width": 1.8},
                     "opacity": [1.0 if node_id in focused_nodes else 0.22 for node_id in node_ids]
                     if focused_nodes
                     else 1.0,
                 },
                 text=[str(graph.nodes[node_id].get("label", node_id)) for node_id in node_ids],
                 textposition="top center",
-                textfont={"size": 9, "color": "#1f2933"},
+                textfont={"size": 10, "color": "#E2E8F0"},
                 hovertext=[
                     str(graph.nodes[node_id].get("detail", "")) or node_id for node_id in node_ids
                 ],
@@ -157,17 +157,24 @@ def create_figure(
         )
 
     figure.update_layout(
-        template="plotly_white",
-        height=620,
-        margin={"l": 10, "r": 10, "t": 40, "b": 10},
+        template="plotly_dark",
+        height=540,
+        margin={"l": 12, "r": 12, "t": 44, "b": 12},
         showlegend=True,
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "x": 0,
+            "font": {"color": "#CBD5E1", "size": 11},
+        },
         hovermode="closest",
         dragmode="pan",
         xaxis={"visible": False, "fixedrange": False},
         yaxis={"visible": False, "fixedrange": False, "scaleanchor": "x", "scaleratio": 1},
-        paper_bgcolor="#ffffff",
-        plot_bgcolor="#ffffff",
+        paper_bgcolor="#0F172A",
+        plot_bgcolor="#0F172A",
+        hoverlabel={"bgcolor": "#1E293B", "font_color": "#F8FAFC", "bordercolor": "#38BDF8"},
     )
     return figure
 

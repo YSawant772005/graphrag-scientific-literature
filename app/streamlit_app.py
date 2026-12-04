@@ -61,6 +61,7 @@ from app.services.runtime import AppRuntime, Neo4jStatus, create_runtime, probe_
 from app.utils.config import AppConfigurationError, load_settings, safe_endpoint
 from app.utils.formatting import article_titles_from_subgraph
 from app.utils.state import (
+    clear_results,
     ensure_session_state,
     store_generation_outcome,
     store_search_error,
@@ -75,11 +76,104 @@ PAGE_TITLE = "GraphRAG for Scientific Literature"
 
 _CSS = """
 <style>
-  .block-container { padding-top: 1.8rem; padding-bottom: 3rem; }
-  [data-testid="stSidebar"] { background: #f6f8fa; border-right: 1px solid #e6e9ed; }
-  h1, h2, h3 { color: #1f2933; }
-  [data-testid="stMetricValue"] { font-size: 1.35rem; }
-  [data-testid="stMetricLabel"] { color: #52606d; }
+  .block-container {
+      padding-top: 1.4rem;
+      padding-bottom: 2.5rem;
+      max-width: 1380px;
+  }
+  [data-testid="stSidebar"] {
+      background: #0F172A;
+      border-right: 1px solid #1E293B;
+  }
+  [data-testid="stSidebar"] * {
+      color: #E2E8F0;
+  }
+  [data-testid="stSidebar"] .stCaption,
+  [data-testid="stSidebar"] small {
+      color: #94A3B8 !important;
+  }
+  .sg-hero {
+      background: linear-gradient(135deg, #0F172A 0%, #13213C 60%, #0F293A 100%);
+      border: 1px solid #1E293B;
+      border-radius: 14px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1rem;
+  }
+  .sg-hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 0.5rem;
+  }
+  .sg-badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #38BDF8;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+  }
+  .sg-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+  }
+  .sg-pill {
+      font-size: 0.75rem;
+      color: #CBD5E1;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid #334155;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+  }
+  .sg-hero-title {
+      margin: 0.1rem 0 0.35rem 0;
+      font-size: 1.85rem;
+      font-weight: 700;
+      color: #F8FAFC !important;
+      line-height: 1.2;
+  }
+  .sg-hero-sub {
+      margin: 0;
+      font-size: 0.95rem;
+      color: #CBD5E1;
+  }
+  .sg-feature-card {
+      background: #0F172A;
+      border: 1px solid #1E293B;
+      border-radius: 12px;
+      padding: 1rem 1.15rem;
+      height: 100%;
+  }
+  .sg-feature-card h4 {
+      margin: 0 0 0.35rem 0;
+      color: #F8FAFC !important;
+      font-size: 1rem;
+  }
+  .sg-feature-card p {
+      margin: 0;
+      color: #94A3B8;
+      font-size: 0.88rem;
+      line-height: 1.45;
+  }
+  [data-testid="stMetric"] {
+      background: #0F172A;
+      border: 1px solid #1E293B;
+      border-radius: 10px;
+      padding: 0.65rem 0.85rem;
+  }
+  [data-testid="stMetricValue"] {
+      font-size: 1.25rem;
+      color: #F8FAFC;
+  }
+  [data-testid="stMetricLabel"] {
+      color: #94A3B8;
+      font-size: 0.78rem;
+  }
 </style>
 """
 
@@ -165,7 +259,7 @@ def _generation_disabled(settings: Settings) -> GenerationOutcome:
         provider_available=True,
         message=(
             "Answer generation was disabled for this search. Retrieved evidence is shown "
-            "below and can be used to request an answer later."
+            "on the right and can be used to generate an answer at any time."
         ),
         provider=settings.llm.provider,
         model=provider_model(settings),
@@ -308,7 +402,7 @@ def _run_search(
         graph_error = "The knowledge-graph view could not be loaded for this result."
 
     if submission.generate_answer:
-        with st.spinner("Generating an evidence-grounded answer…"):
+        with st.spinner("Generating and verifying claims against retrieved evidence…"):
             generation = _generate_answer(settings, submission.query, retrieval, subgraph)
     else:
         generation = _generation_disabled(settings)
@@ -324,6 +418,31 @@ def _run_search(
         comparison=comparison,
         decomposition=decomposition,
     )
+
+
+def _render_onboarding(settings: Settings) -> None:
+    st.caption(
+        "Enter a biomedical research question above (or choose an example under Options) "
+        "to retrieve PubMed abstracts, verify factual claims, and view the knowledge graph."
+    )
+
+
+def _render_decomposition_notice(
+    decomposition: QueryDecompositionResult | None,
+    retrieval: RetrievalOutcome,
+) -> None:
+    if decomposition is None:
+        return
+    if decomposition.used:
+        with st.expander(
+            f"Query decomposed into {len(decomposition.subquestions)} subquestions",
+            expanded=False,
+        ):
+            for subquestion in decomposition.subquestions:
+                st.markdown(f"- {subquestion}")
+    elif st.session_state.get("decompose_query"):
+        if "judged that" not in decomposition.message:
+            st.warning(decomposition.message)
 
 
 def main() -> None:
@@ -344,22 +463,23 @@ def main() -> None:
     configure_logging(settings)
     ensure_session_state(st.session_state)
 
-    render_header(settings.app.name)
-    render_search_history(st.session_state)
-
     with st.sidebar:
         options = render_retrieval_configuration()
         st.divider()
         render_service_status(_current_neo4j_status(settings), _current_provider_status(settings))
         st.divider()
-        st.caption(
-            "This demo reads the existing Neo4j graph and Phase 1 artifacts. It does not "
-            "rebuild the graph, regenerate embeddings, or alter production ranking weights."
-        )
+        history_slot = st.empty()
+        with st.expander("About & system limits", expanded=False):
+            render_about(settings)
+
+    render_header(settings.app.name)
 
     submission = render_query_form()
     if submission is not None:
         _run_search(settings, submission, options)
+
+    with history_slot.container():
+        render_search_history(st.session_state)
 
     retrieval = st.session_state.get("retrieval_outcome")
     generation = st.session_state.get("generation_outcome")
@@ -367,59 +487,58 @@ def main() -> None:
     if st.session_state.get("search_error"):
         st.error(st.session_state["search_error"])
 
-    subgraph = st.session_state.get("graph_subgraph")
-    retry_generation = render_answer(generation, retrieval, subgraph)
-    if retry_generation and retrieval is not None:
-        with st.spinner("Generating an evidence-grounded answer…"):
-            generation = _generate_answer(
-                settings,
-                st.session_state.get("last_query") or st.session_state.get("question_text", ""),
-                retrieval,
-                subgraph,
-            )
-            store_generation_outcome(st.session_state, generation)
-        st.rerun()
+    if retrieval is None:
+        _render_onboarding(settings)
+        return
 
-    comparison = st.session_state.get("retrieval_comparison")
+    top_bar = st.columns([6.0, 1.0])
+    top_bar[0].caption(
+        f"Showing {len(retrieval.chunks)} retrieved passage(s) across "
+        f"{retrieval.article_count} article(s) ({retrieval.elapsed_seconds:.2f}s)"
+    )
+    top_bar[1].button(
+        "Clear",
+        width="stretch",
+        help="Reset current results",
+        on_click=clear_results,
+        args=(st.session_state,),
+    )
+
     decomposition = st.session_state.get("decomposition_result")
-    if decomposition is not None:
-        if decomposition.used:
-            st.info(
-                f"Query decomposition used: the original question plus "
-                f"{len(decomposition.subquestions)} validated subquestions were searched. "
-                "This workflow is experimental; no improvement claim is made."
-            )
-            with st.expander("Inspect decomposition inputs and merged evidence summary"):
-                st.markdown("**Original question**")
-                st.text(decomposition.original_question)
-                st.markdown("**Validated subquestions**")
-                for subquestion in decomposition.subquestions:
-                    st.text(f"• {subquestion}")
-                if retrieval is not None:
-                    st.caption(
-                        f"Merged result: {len(retrieval.chunks)} unique chunk(s) across "
-                        f"{retrieval.article_count} article(s) "
-                        f"({retrieval.duplicates_removed} duplicate(s) removed)."
-                    )
-        elif st.session_state.get("decompose_query"):
-            if "judged that" in decomposition.message:
-                st.caption(decomposition.message)
-            else:
-                st.warning(decomposition.message)
-    render_evidence(retrieval, comparison, subgraph)
-    render_graph_panel(
-        subgraph,
-        st.session_state.get("graph_error"),
-        retrieval,
-    )
-    render_about(settings)
+    _render_decomposition_notice(decomposition, retrieval)
 
-    st.divider()
-    st.caption(
-        "Data provenance: Phase 1 PubMed corpus · Phase 2 Neo4j knowledge graph · "
-        "Phase 3 retrieval and evidence-grounded generation · Phase 4 evaluation. "
-        "PubMedQA reference answers are never used by retrieval or generation."
-    )
+    subgraph = st.session_state.get("graph_subgraph")
+    comparison = st.session_state.get("retrieval_comparison")
+
+    left_col, right_col = st.columns([1.1, 1.0], gap="large")
+    with left_col:
+        retry_generation = render_answer(generation, retrieval, subgraph)
+        if retry_generation and retrieval is not None:
+            with st.spinner("Generating and verifying claims against retrieved evidence…"):
+                generation = _generate_answer(
+                    settings,
+                    st.session_state.get("last_query") or st.session_state.get("question_text", ""),
+                    retrieval,
+                    subgraph,
+                )
+                store_generation_outcome(st.session_state, generation)
+            st.rerun()
+
+    with right_col:
+        tabs = st.tabs(
+            [
+                f"📄 Sources & Passages ({len(retrieval.chunks)})",
+                "🕸️ Knowledge Graph",
+            ]
+        )
+        with tabs[0]:
+            render_evidence(retrieval, comparison, subgraph)
+        with tabs[1]:
+            render_graph_panel(
+                subgraph,
+                st.session_state.get("graph_error"),
+                retrieval,
+            )
 
 
 if __name__ == "__main__":

@@ -203,12 +203,28 @@ class AnswerGenerator:
             with urlopen(request, timeout=self.timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
+            error_code = ""
+            try:
+                raw_err = exc.read(4096).decode("utf-8", errors="ignore")
+                err_payload = json.loads(raw_err)
+                if isinstance(err_payload, Mapping):
+                    err_obj = err_payload.get("error")
+                    if isinstance(err_obj, Mapping):
+                        candidate = err_obj.get("code") or err_obj.get("type")
+                        if isinstance(candidate, str) and re.fullmatch(
+                            r"[A-Za-z0-9_.-]{1,64}", candidate
+                        ):
+                            error_code = candidate
+            except Exception:
+                error_code = ""
             LOGGER.error(
-                "Generation provider returned HTTP %d (%s).",
+                "Generation provider returned HTTP %d (%s%s).",
                 exc.code,
                 self.settings.llm.provider,
+                f", {error_code}" if error_code else "",
             )
-            raise GenerationError(f"Generation provider returned HTTP {exc.code}.") from exc
+            detail = f" ({error_code})" if error_code else ""
+            raise GenerationError(f"Generation provider returned HTTP {exc.code}{detail}.") from exc
         except URLError as exc:
             LOGGER.error(
                 "Generation provider is unavailable (%s).",

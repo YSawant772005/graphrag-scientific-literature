@@ -52,88 +52,69 @@ def build_query_submission(
 
 
 def render_retrieval_configuration() -> RetrievalOptions:
-    """Render the sidebar strategy controls with vector-only as the default."""
-    st.subheader("Retrieval configuration")
+    """Render compact sidebar retrieval controls with vector-only as default."""
+    st.subheader("Retrieval")
     mode = st.radio(
-        "Retrieval strategy",
+        "Strategy",
         options=list(MODE_LABELS),
         format_func=lambda key: MODE_LABELS[key],
         key="retrieval_mode",
-        help=(
-            "Vector-only is the default because Phase 4.2 found that the current graph "
-            "reranker reduces ranking quality on the evaluation sample."
-        ),
+        help="Vector-only is the recommended default (Phase 4.2 MRR 0.965).",
     )
     top_k = st.slider(
-        "Number of retrieved chunks",
+        "Passages (top-k)",
         min_value=MIN_TOP_K,
         max_value=MAX_TOP_K,
         key="top_k",
-        help="The retrieval pipeline returns this many ranked chunks.",
     )
     if mode == "graph":
-        st.warning(
-            "Experimental graph-expanded ranking. The current production graph reranker "
-            "may reduce retrieval quality compared with vector-only retrieval.",
-            icon="⚠️",
-        )
-    else:
-        st.caption(
-            "Recommended. Vector-only retrieval was the strongest strategy in the Phase 4.2 "
-            "holdout evaluation."
-        )
+        st.warning("Experimental mode: may displace stronger vector results.", icon="⚠️")
     return RetrievalOptions(mode=mode, top_k=top_k)
 
 
 def render_query_form() -> QuerySubmission | None:
-    """Render the main question form and return a submission when valid."""
-    st.subheader("Ask a scientific question")
+    """Render a clean search bar with advanced options tucked into a popover."""
     query_default = str(st.session_state.get("question_text", ""))
-    with st.form("question_form"):
+    with st.form("question_form", border=True):
         query = st.text_area(
             "Scientific question",
             value=query_default,
-            height=120,
+            height=82,
+            label_visibility="collapsed",
             placeholder=(
-                "e.g. What is the association between statin use and cardiovascular "
-                "mortality in older adults?"
+                "Ask a scientific question (e.g. Does exercise improve glycaemic control "
+                "in type 2 diabetes?)"
             ),
         )
-        example = st.selectbox(
-            "Example questions",
-            options=("(choose an example)", *EXAMPLE_QUESTIONS),
-            index=0,
-            help="Selecting an example fills the question field when it is empty.",
-        )
-        generate_answer = st.checkbox(
-            "Generate an evidence-grounded answer when a provider is available",
+        bar_cols = st.columns([1.4, 1.2, 1.0])
+        generate_answer = bar_cols[0].checkbox(
+            "Generate verified answer",
             value=True,
-            help=(
-                "If the configured provider is unavailable, retrieval still runs and the "
-                "evidence remains inspectable. No mock answer is shown."
-            ),
+            help="Uncheck to search literature and graph only.",
         )
-        compare_strategies = st.checkbox(
-            "Compare vector-only with experimental graph-expanded retrieval",
-            value=False,
-            key="compare_strategies",
-            help=(
-                "Runs both existing retrieval modes separately and displays their evidence "
-                "in separate tabs. This requires two retrieval passes; it does not change "
-                "the ranking formula or imply that graph expansion is better."
-            ),
+        with bar_cols[1].popover("Options & examples", width="stretch"):
+            example = st.selectbox(
+                "Load an example question",
+                options=("(choose an example)", *EXAMPLE_QUESTIONS),
+                index=0,
+                help="Used automatically if the question box is empty.",
+            )
+            compare_strategies = st.checkbox(
+                "Compare vector vs graph",
+                value=False,
+                key="compare_strategies",
+            )
+            decompose_query = st.checkbox(
+                "Decompose complex query",
+                value=False,
+                key="decompose_query",
+            )
+        submitted = bar_cols[2].form_submit_button(
+            "Search",
+            type="primary",
+            width="stretch",
         )
-        decompose_query = st.checkbox(
-            "Decompose complex questions when useful (provider call)",
-            value=False,
-            key="decompose_query",
-            help=(
-                "The configured provider decides whether decomposition is needed. If the "
-                "provider is unavailable or the response is invalid, the original question "
-                "is still searched normally."
-            ),
-        )
-        submitted = st.form_submit_button("Search literature", type="primary")
+
     if not submitted:
         return None
 
@@ -147,7 +128,7 @@ def render_query_form() -> QuerySubmission | None:
     if submission is None:
         st.session_state["question_text"] = ""
         clear_results(st.session_state)
-        st.warning("Enter a scientific question or choose an example.")
+        st.warning("Enter a scientific question or pick an example under Options.")
         return None
 
     st.session_state["question_text"] = submission.query

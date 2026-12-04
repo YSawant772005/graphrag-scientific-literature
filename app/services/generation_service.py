@@ -317,7 +317,7 @@ class GenerationService:
                 provider_available=True,
                 message=(
                     "At least one retrieved passage is empty, so no answer was generated. "
-                    "Retrieved evidence remains available below."
+                    "Retrieved evidence remains available in Sources & Passages."
                 ),
                 provider=self.provider,
                 model=self.model,
@@ -358,7 +358,7 @@ class GenerationService:
                 provider_available=False,
                 message=(
                     f"Generation provider {self.provider!r} is unavailable or failed: {exc} "
-                    "Retrieved evidence remains available below."
+                    "Retrieved evidence remains available in Sources & Passages."
                 ),
                 provider=self.provider,
                 model=self.model,

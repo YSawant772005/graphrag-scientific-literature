@@ -12,26 +12,20 @@ def render_service_status(
     neo4j: Neo4jStatus | None,
     provider: ProviderStatus | None,
 ) -> None:
-    """Show reachability hints for Neo4j and the configured generation provider."""
-    st.subheader("Service status")
+    """Show concise reachability badges for Neo4j and the configured LLM provider."""
+    st.subheader("Status")
     if neo4j is None:
-        st.caption("Neo4j status has not been checked.")
+        st.caption("Neo4j: unchecked")
     elif neo4j.available:
-        st.success("Neo4j endpoint reachable", icon="✅")
-        st.caption(neo4j.message)
+        st.success(f"Neo4j connected (`{neo4j.endpoint}`)", icon="✅")
     else:
         st.error("Neo4j unavailable", icon="⛔")
         st.caption(neo4j.message)
 
     if provider is None:
-        st.caption("Generation provider status has not been checked.")
+        st.caption("LLM: unchecked")
     elif provider.available:
-        st.success(f"{provider.provider.title()} endpoint configured", icon="✅")
-        st.caption(provider.message)
+        st.success(f"{provider.provider.upper()} · `{provider.model}`", icon="✅")
     else:
-        st.warning(f"{provider.provider.title()} unavailable", icon="⚠️")
+        st.warning(f"{provider.provider.upper()} unavailable", icon="⚠️")
         st.caption(provider.message)
-        st.caption(
-            "You can still search and inspect retrieved evidence. No answer will be "
-            "fabricated while the provider is unavailable."
-        )

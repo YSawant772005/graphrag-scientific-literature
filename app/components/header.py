@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import html
+
 import streamlit as st
 
 
 def render_header(app_name: str) -> None:
-    """Render the application title, purpose, and scope notice."""
-    st.title(app_name)
+    """Render a minimal, high-contrast page title and one-line subtitle."""
+    safe_name = html.escape(app_name)
     st.markdown(
-        "Ask a scientific question, retrieve inspectable evidence from the indexed PubMed "
-        "corpus, and explore the article–chunk–entity subgraph connected to that evidence."
-    )
-    st.caption(
-        "Retrieval is grounded in the project's existing 5,000-article corpus. "
-        "Answers are generated only when a configured LLM provider is available; "
-        "retrieved evidence is always shown separately."
+        f"""
+        <div class="sg-hero">
+            <h1 class="sg-hero-title">{safe_name}</h1>
+            <p class="sg-hero-sub">
+                Evidence-grounded biomedical Q&amp;A over 5,000 PubMed abstracts with
+                claim-level verification and Neo4j graph exploration.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )

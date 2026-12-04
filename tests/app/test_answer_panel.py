@@ -116,8 +116,21 @@ def test_answer_panel_renders_claim_verification_badges_and_exclusions(
         def metric(self, label, value) -> None:
             events.append(("metric", f"{label}={value}"))
 
+        def markdown(self, msg, **_kwargs) -> None:
+            events.append(("markdown", msg))
+
+        def caption(self, msg, **_kwargs) -> None:
+            events.append(("caption", msg))
+
+        def button(self, *_args, **_kwargs) -> bool:
+            return False
+
     monkeypatch.setattr(answer_panel.st, "subheader", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(answer_panel.st, "columns", lambda n: [_Col() for _ in range(n)])
+    monkeypatch.setattr(
+        answer_panel.st,
+        "columns",
+        lambda spec: [_Col() for _ in range(spec if isinstance(spec, int) else len(spec))],
+    )
     monkeypatch.setattr(answer_panel.st, "container", lambda **_kwargs: nullcontext())
     monkeypatch.setattr(
         answer_panel.st, "success", lambda msg, **_kwargs: events.append(("success", msg))

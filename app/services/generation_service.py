@@ -272,9 +272,10 @@ class GenerationService:
         settings: Settings,
         *,
         generator: GeneratorProtocol | None = None,
+        verify_evidence: bool = True,
     ) -> None:
         self.settings = settings
-        self.generator = generator or AnswerGenerator(settings)
+        self.generator = generator or AnswerGenerator(settings, verify_evidence=verify_evidence)
 
     @property
     def provider(self) -> str:

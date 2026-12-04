@@ -85,6 +85,16 @@ existing `sci_graphrag` components and does not duplicate retrieval or generatio
 - `AnswerGenerator` constructs a bounded context from deduplicated retrieved chunks,
   article metadata, and source passages. It sends a structured scientific prompt to only
   the explicitly selected provider and rejects malformed or unsupported citations.
+- `src/sci_graphrag/generation/verification.py` provides claim-level evidence
+  verification (`SUPPORTED`, `CONTRADICTED`, `NOT_ESTABLISHED`), flagging polarity/directional
+  conflicts, ungrounded numbers, and causal overreach, and synthesizing a verified answer
+  that excludes contradicted or unestablished claims.
+- `src/sci_graphrag/retrieval/graph_reranking.py` provides experimental generic-entity
+  filtering and Neo4j GDS / local NetworkX subgraph centrality (`PageRank` and
+  `Betweenness`) isolated from the vector-only production retrieval default.
+- `src/sci_graphrag/evaluation/answer_quality.py` evaluates claim support, contradiction
+  rate, unsupported-claim rate, abstention accuracy, citation provenance, decomposition
+  deltas, and human-annotation CSV export across six scientific question categories.
 - `ProviderBackedQueryDecomposer` makes an opt-in provider call, validates its bounded
   subquestions, searches the original question plus those subquestions, then merges
   evidence in retrieval order and deduplicates Chunk IDs without reranking.

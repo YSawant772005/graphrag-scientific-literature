@@ -7,6 +7,7 @@ import streamlit as st
 from app.services.graph_service import GraphSubgraph
 from app.services.retrieval_service import RetrievalOutcome
 from app.visualization.graph_view import RELATIONSHIPS, create_figure
+from sci_graphrag.retrieval.graph_reranking import compute_local_subgraph_centrality
 
 
 def render_graph_panel(
@@ -94,6 +95,23 @@ def render_graph_panel(
         )
 
     with st.expander("Inspect graph data"):
+        chunk_entities: dict[str, list[str]] = {
+            node.node_id.removeprefix("chunk:"): []
+            for node in subgraph.nodes
+            if node.kind == "chunk"
+        }
+        for edge in subgraph.edges:
+            if edge.relationship == "MENTIONS" and edge.source.startswith("chunk:"):
+                cid = edge.source.removeprefix("chunk:")
+                entity_node = nodes_by_id.get(edge.target)
+                if cid in chunk_entities and entity_node is not None:
+                    chunk_entities[cid].append(entity_node.label)
+        pagerank_scores = compute_local_subgraph_centrality(
+            chunk_entities,
+            algorithm="pagerank",
+            filter_generic=True,
+        )
+
         st.markdown("**Nodes**")
         st.dataframe(
             [
@@ -102,6 +120,11 @@ def render_graph_panel(
                     "kind": node.kind,
                     "label": node.label,
                     "detail": node.detail,
+                    "filtered_pagerank": (
+                        round(pagerank_scores.get(node.node_id.removeprefix("chunk:"), 0.0), 4)
+                        if node.kind == "chunk"
+                        else None
+                    ),
                 }
                 for node in subgraph.nodes
             ],

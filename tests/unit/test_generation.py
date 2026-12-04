@@ -201,12 +201,32 @@ def test_insufficient_model_response_is_explicit_and_http_errors_are_reported(
     monkeypatch.setattr(
         "sci_graphrag.generation.answer.urlopen",
         lambda *args, **kwargs: FakeResponse(
-            _response(answer="No reliable result.", sufficient=False, citations=[])
+            _response(
+                answer="The retrieved evidence is insufficient to answer this question.",
+                sufficient=False,
+                citations=[],
+            )
         ),
     )
     answer = AnswerGenerator(_settings()).generate("question", [Evidence()])
     assert "insufficient" in answer.answer.lower()
     assert not answer.sufficient_evidence
+
+    monkeypatch.setattr(
+        "sci_graphrag.generation.answer.urlopen",
+        lambda *args, **kwargs: FakeResponse(
+            _response(
+                answer=(
+                    "The retrieved evidence is insufficient for a reliable answer. "
+                    "Family physicians do not know the costs of medical care."
+                ),
+                sufficient=False,
+                citations=[],
+            )
+        ),
+    )
+    with pytest.raises(GenerationResponseError, match="may only state"):
+        AnswerGenerator(_settings()).generate("question", [Evidence()])
 
     def raise_http_error(*args: Any, **kwargs: Any) -> None:
         raise HTTPError("https://provider.invalid", 503, "unavailable", None, None)

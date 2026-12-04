@@ -15,6 +15,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from sci_graphrag.retrieval.graph_reranking import (
+    CentralityAlgorithm,
+    compute_local_subgraph_centrality,
+    filter_generic_entities,
+)
+
 Origin = Literal["vector", "graph"]
 SupportMode = Literal["none", "count", "idf"]
 SelectionMode = Literal["production", "idf"]
@@ -394,6 +400,96 @@ def run_strategy(
     )
 
 
+def run_centrality_strategy(
+    seeds: Sequence[Candidate],
+    graph_universe: Sequence[Candidate],
+    *,
+    name: str,
+    algorithm: CentralityAlgorithm = "pagerank",
+    top_k: int = 10,
+    max_expanded: int = 20,
+    gate_threshold: float | None = None,
+    filter_generic: bool = True,
+    centrality_weight: float = 0.25,
+    stats: EntityStatistics | None = None,
+) -> StrategyOutcome:
+    """Experimental subgraph-centrality + generic-entity-filtering reranking strategy."""
+    _positive_int(top_k, "top_k")
+    _positive_int(max_expanded, "max_expanded")
+    _non_empty_string(name, "name")
+    if not 0.0 <= centrality_weight <= 1.0 or not math.isfinite(centrality_weight):
+        raise GraphOptimizationError("centrality_weight must be between 0.0 and 1.0.")
+
+    seed_candidates = deduplicate_candidates(seeds)
+    graph_candidates = deduplicate_candidates(
+        graph_universe,
+        seen_chunk_ids=(candidate.chunk_id for candidate in seed_candidates),
+    )
+
+    def _active_entities(candidate: Candidate) -> tuple[str, ...]:
+        if not filter_generic:
+            return candidate.shared_entities
+        return filter_generic_entities(
+            candidate.shared_entities,
+            corpus_df=stats.document_frequency if stats is not None else None,
+            corpus_chunk_count=stats.corpus_chunk_count if stats is not None else None,
+        )
+
+    ordered_graph = sorted(
+        graph_candidates,
+        key=lambda item: (-len(_active_entities(item)), item.chunk_id),
+    )[:max_expanded]
+    if gate_threshold is None:
+        admitted, rejected = tuple(ordered_graph), 0
+    else:
+        admitted, rejected = apply_relevance_gate(ordered_graph, gate_threshold)
+
+    pool = (*seed_candidates, *admitted)
+    chunk_entities = {candidate.chunk_id: _active_entities(candidate) for candidate in pool}
+    centrality = compute_local_subgraph_centrality(
+        chunk_entities,
+        algorithm=algorithm,
+        filter_generic=filter_generic,
+    )
+    vector_weight = 1.0 - centrality_weight
+    scored = [
+        (
+            vector_weight * ((candidate.similarity + 1.0) / 2.0)
+            + centrality_weight * centrality.get(candidate.chunk_id, 0.0),
+            candidate,
+        )
+        for candidate in pool
+    ]
+    scored.sort(key=lambda pair: (-pair[0], -pair[1].similarity, pair[1].chunk_id))
+    ranked = tuple(
+        RankedCandidate(
+            chunk_id=candidate.chunk_id,
+            article_id=candidate.article_id,
+            similarity=candidate.similarity,
+            origin=candidate.origin,
+            graph_distance=candidate.graph_distance,
+            shared_entities=_active_entities(candidate),
+            score=score,
+            rank=rank,
+        )
+        for rank, (score, candidate) in enumerate(scored[:top_k], start=1)
+    )
+    admitted_similarities = [candidate.similarity for candidate in admitted]
+    return StrategyOutcome(
+        name=name,
+        ranked=ranked,
+        graph_candidates_considered=len(ordered_graph),
+        graph_candidates_admitted=len(admitted),
+        graph_candidates_rejected=rejected,
+        mean_admitted_graph_similarity=(
+            sum(admitted_similarities) / len(admitted_similarities)
+            if admitted_similarities
+            else None
+        ),
+        graph_additions=sum(1 for candidate in ranked if candidate.origin == "graph"),
+    )
+
+
 @dataclass(frozen=True)
 class DatasetSplit:
     """Deterministic development and untouched holdout portions."""
@@ -564,6 +660,7 @@ __all__ = [
     "deduplicate_candidates",
     "entity_statistics_from_counts",
     "paired_bootstrap_difference",
+    "run_centrality_strategy",
     "run_strategy",
     "select_gate_threshold",
     "select_graph_candidates",

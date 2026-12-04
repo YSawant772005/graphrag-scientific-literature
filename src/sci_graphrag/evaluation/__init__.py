@@ -1,5 +1,17 @@
 """Phase 4 evaluation dataset, metrics, reporting, and visualisation."""
 
+from sci_graphrag.evaluation.answer_quality import (
+    AnswerQualityRecord,
+    DecompositionComparisonRecord,
+    ScientificEvalCase,
+    aggregate_answer_quality,
+    aggregate_decomposition_comparison,
+    build_default_scientific_benchmark,
+    compare_decomposition_retrieval,
+    evaluate_answer_quality,
+    export_human_annotation_template,
+    save_answer_quality_report,
+)
 from sci_graphrag.evaluation.dataset import (
     EvaluationDataset,
     ExcludedQuestion,
@@ -41,6 +53,8 @@ from sci_graphrag.evaluation.report import (
 )
 
 __all__ = [
+    "AnswerQualityRecord",
+    "DecompositionComparisonRecord",
     "RELEVANCE_DEFINITION",
     "STRATEGY_ORDER",
     "EvaluationDataset",
@@ -50,14 +64,21 @@ __all__ = [
     "OfflineRetrievalError",
     "OfflineVectorIndex",
     "QuestionRetrievalResult",
+    "ScientificEvalCase",
+    "aggregate_answer_quality",
+    "aggregate_decomposition_comparison",
     "aggregate_retrieval_results",
+    "build_default_scientific_benchmark",
     "build_report",
+    "compare_decomposition_retrieval",
     "detect_reference_leakage",
+    "evaluate_answer_quality",
     "evaluate_bertscore",
     "evaluate_generation",
     "evaluate_offline_strategy",
     "evaluate_retrieval_question",
     "evaluate_rouge_l",
+    "export_human_annotation_template",
     "first_relevant_rank",
     "load_embedding_index",
     "load_generation_predictions",
@@ -66,6 +87,7 @@ __all__ = [
     "recall_at_k",
     "reciprocal_rank",
     "rouge_l_score",
+    "save_answer_quality_report",
     "unique_article_ranking",
     "validate_k_values",
     "write_dataset_artifact",

@@ -389,10 +389,18 @@ def main() -> None:
                 f"{len(decomposition.subquestions)} validated subquestions were searched. "
                 "This workflow is experimental; no improvement claim is made."
             )
-            with st.expander("Inspect decomposition inputs"):
+            with st.expander("Inspect decomposition inputs and merged evidence summary"):
+                st.markdown("**Original question**")
                 st.text(decomposition.original_question)
+                st.markdown("**Validated subquestions**")
                 for subquestion in decomposition.subquestions:
                     st.text(f"• {subquestion}")
+                if retrieval is not None:
+                    st.caption(
+                        f"Merged result: {len(retrieval.chunks)} unique chunk(s) across "
+                        f"{retrieval.article_count} article(s) "
+                        f"({retrieval.duplicates_removed} duplicate(s) removed)."
+                    )
         elif st.session_state.get("decompose_query"):
             if "judged that" in decomposition.message:
                 st.caption(decomposition.message)

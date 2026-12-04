@@ -9,6 +9,7 @@ import pytest
 from sci_graphrag.config import reload_settings
 from sci_graphrag.embeddings import SentenceTransformerEncoder
 from sci_graphrag.graph.neo4j import Neo4jConnection, Neo4jGraphStore
+from sci_graphrag.retrieval import GdsSubgraphRanker
 
 pytestmark = pytest.mark.integration
 
@@ -44,5 +45,13 @@ def test_live_vector_search_and_entity_expansion_are_read_only() -> None:
         assert len({row["chunk_id"] for row in expanded}) == len(expanded)
         assert not {row["chunk_id"] for row in expanded}.intersection(seeds)
         assert all(row["graph_distance"] == 2 for row in expanded)
+
+        gds_scores = GdsSubgraphRanker(connection).score_chunks(
+            seeds,
+            algorithm="pagerank",
+            filter_generic=True,
+        )
+        assert set(gds_scores) == set(seeds)
+        assert all(0.0 <= score <= 1.0 for score in gds_scores.values())
     finally:
         connection.close()

@@ -82,12 +82,15 @@ artifacts.
    - Bounded graph focus and node inspection, plus session-only search history
    - Optional strategy comparison using separate existing retrieval passes; no ranking or
      data changes
-8. **Phase 5.3 — Evidence-grounded generation and query intelligence** *(implemented)*
+8. **Phase 5.3 & Completion — Claim verification, GDS centrality experiments, and scientific evaluation** *(implemented)*
    - Explicit OpenAI, Ollama, or TGI provider configuration; no silent provider fallback
-   - Bounded retrieved-evidence context, structured scientific prompt, and strict
-     retrieved-Chunk citation checks
+   - Bounded retrieved-evidence context, claim-level scientific generation, and
+     evidence verification (`SUPPORTED`, `CONTRADICTED`, `NOT_ESTABLISHED`)
+   - Experimental Neo4j GDS subgraph centrality (`PageRank` / `Betweenness`) and generic
+     entity filtering, isolated from the vector-only production default
    - Optional provider-backed decomposition with bounded/relevant subquestions and
-     deduplicated retrieval; no claim of improved quality
+     deduplicated retrieval; multi-category answer-quality evaluation and human-review export
+     (`scripts/run_answer_quality_evaluation.py`)
 
 Each phase requires explicit approval before implementation begins.
 

@@ -13,7 +13,11 @@ modify Phase 1/2 data.
 
 Phase 5.3 adds configurable provider checks, bounded evidence-context construction,
 structured answer generation with strict citation checks, and optional provider-backed
-query decomposition. No retrieval ranking or production defaults were changed.
+query decomposition. Subsequent handover completion updates add claim-level generation and
+evidence verification (`SUPPORTED`, `CONTRADICTED`, `NOT_ESTABLISHED`), experimental Neo4j
+GDS subgraph centrality (`gds.pageRank.stream` / `gds.betweenness.stream`) with generic
+entity filtering, and scientific answer-quality evaluation. No production vector-only
+retrieval default or Phase 1/2 data was changed.
 
 ## Architecture
 
@@ -137,15 +141,24 @@ context labels are never supplied to generation.
 
 The structured prompt requires evidence-only claims, uncertainty and conflict reporting,
 no invented statistics/mechanisms/conclusions, and caution against interpreting
-correlation as causation. The response must be JSON with an answer, an evidence-sufficiency
-flag, and citations by supplied Chunk ID. Citation IDs must exactly match included
+correlation as causation. The response may return claim-level JSON (`claims`,
+`sufficient_evidence`, `uncertainty_note`) or legacy 3-field JSON (`answer`,
+`sufficient_evidence`, `citation_chunk_ids`). Citation IDs must exactly match included
 evidence; answer-text PMID, Chunk ID, and numbered references are checked against those
 citations. Resolved references retain their Article ID, title, source passage, and Chunk
 ID, and the UI checks the relationship against the displayed retrieved chunk again.
-Invalid/malformed references fail the response rather than being presented as valid
-citations. Insufficient evidence is surfaced explicitly; an invalid, unavailable, or
-timed-out generation has no fallback answer and the user can retry while preserving the
-retrieved evidence.
+
+When `verify_evidence=True` (enabled by default in `GenerationService`), each atomic
+claim is verified against its cited and retrieved passages (`SUPPORTED`, `CONTRADICTED`,
+or `NOT_ESTABLISHED`) for polarity/directional conflicts, quantitative grounding,
+causality overreach, and topic overlap. Contradicted and unestablished claims are
+excluded from the synthesized verified answer and surfaced in dedicated UI badges with
+buttons to inspect both supporting and contradicting passages. Invalid/malformed references
+fail the response rather than being presented as valid citations. Insufficient evidence is
+surfaced explicitly; an invalid, unavailable, or timed-out generation has no fallback
+answer and the user can retry while preserving the retrieved evidence. An uncited response
+is accepted only when it is a concise statement that the evidence is insufficient; uncited
+factual claims are rejected.
 
 The application displays provider/model and evidence-sufficiency status. Unknown or
 mismatched citations are reported as invalid, not presented as sources. The interface
@@ -229,25 +242,33 @@ python scripts/run_live_generation_smoke.py
 ```
 
 The smoke check reports attempts, successes/failures, latency, retrieved-chunk citation
-validity (verified references divided by returned citations), and operational evidence
-coverage (unique cited chunks divided by retrieved chunks). These are traceability
-measures, not scientific-coverage scores. It cannot establish scientific correctness or
-absence of hallucination; review each answer and cited passage. No live generation was
-verified in the current environment:
-Ollama was not installed or reachable, and no OpenAI/TGI provider key was configured.
+validity (verified references divided by returned citations), operational evidence
+coverage (unique cited chunks divided by retrieved chunks), and claim-level verification
+counts (`supported_claim_count`, `contradicted_claim_count`,
+`not_established_claim_count`). For multi-category scientific answer-quality evaluation and
+human annotation export, run `python scripts/run_answer_quality_evaluation.py`. Automated
+checks improve traceability and catch polarity/numeric/causality mismatches, but cannot
+replace human review or guarantee scientific correctness; always review answers and cited
+passages.
 
 ### Verification record (2026-12-04)
 
-- Full test suite: 254 passed, 3 skipped. The skips are opt-in external integration checks;
-  provider behavior in the automated suite uses mocked responses.
-- `ruff check .` passed, and all changed Python files passed Ruff formatting. The broader
-  `ruff format --check app tests` still flags six untouched pre-existing test files.
-- Streamlit health returned `ok` and its homepage returned HTTP 200.
-- A live read-only Neo4j graph-service query returned 7 nodes and 6 edges for one Chunk.
-- The live-generation smoke check was skipped because Ollama was unavailable and no
-  OpenAI, TGI, or generic provider key was configured. It attempted 0 questions and
-  produced 0 generations. Live citation validity, evidence grounding, and decomposition
-  behavior therefore remain unverified; mocked tests do not establish them.
+- `python -m pip check` reports `No broken requirements found.`
+- Streamlit health returned `ok` (HTTP 200) and its homepage returned HTTP 200.
+- Live read-only Neo4j verification confirmed 4,990 Articles, 33,683 Chunks, and 78,184
+  Entities, `GraphService` returned 7 nodes and 6 edges for chunk `1571683:semantic:0000`,
+  `GdsSubgraphRanker` executed live `gds.pageRank.stream` and `gds.betweenness.stream`
+  over a temporary Cypher projection, and `tests/integration/test_phase3_retrieval.py`
+  passed live (`RUN_NEO4J_INTEGRATION_TESTS=1`).
+- Earlier local Ollama diagnostic run (`qwen2.5:0.5b`, prior to claim-level filtering)
+  attempted 3 questions from `phase4_eval_dataset.jsonl` (without reference answers): 1/3
+  passed structural citation validation (mean latency 46.8s) and manual review found that
+  the accepted answer overstated/contradicted its cited abstract. That finding motivated
+  the new claim-level verification stage (`src/sci_graphrag/generation/verification.py`).
+- During the latest validation pass, `ollama serve` could not initialize in the headless
+  shell (`ollama_ready=false`) and no paid OpenAI/TGI key was configured (`has_api_key=False`),
+  so live end-to-end generation with `llama3.1` or an external API remains unexecuted in
+  this environment. Local `llama3.1` is also constrained by ~2.1 GB free physical RAM.
 
 The indexed corpus is limited to the project's selected 5,000 PubMed abstracts. Retrieval
 quality is not a clinical judgment, and absence of evidence in this corpus does not mean

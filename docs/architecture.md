@@ -1,7 +1,7 @@
 # Architecture
 
-This document describes the GraphRAG scientific-literature system. Phases 0–3 are
-implemented; Phase 4 evaluation metrics and the Phase 5 user interface remain unimplemented.
+This document describes the GraphRAG scientific-literature system. Phases 0–4 are
+implemented; the Phase 5 user interface remains unimplemented.
 
 ## System goal
 
@@ -34,7 +34,7 @@ flowchart LR
 | 1 | PubMedQA + NCBI E-utilities | Normalized records, chunks, embeddings | HF access / NCBI network |
 | 2 | Phase 1 artifacts | Neo4j graph and vector indices | Docker + Neo4j |
 | 3 | Graph + question | Retrieved contexts and evidence-grounded answers | Neo4j + configured LLM provider |
-| 4 | Answers + PubMedQA references | Recall@5/10, MRR, ROUGE-L, BERTScore | Local metric models |
+| 4 | Phase 1 artifacts + Phase 3 retrieval + PubMedQA references | Recall@5/10, MRR, ROUGE-L, BERTScore, reports, charts | Local metric models; optional Neo4j and LLM |
 | 5 | Evaluation results | Tuned prompts and demo UI | Streamlit browser |
 
 ## Package design
@@ -53,6 +53,7 @@ src/sci_graphrag/
 ├── graph/                # Neo4j schema, entity extraction, Phase 2 ingestion
 ├── retrieval/            # vector search, Entity expansion, reranking, comparison
 ├── generation/           # provider-configured evidence-bounded answers
+├── evaluation/           # Phase 4 dataset, metrics, reports, and charts
 ├── pipeline.py           # Phase 1 orchestration
 ├── io.py                 # JSONL/JSON/hash helpers
 ├── __init__.py
@@ -128,15 +129,30 @@ All strategies preserve paper, chunk, token-position, and sentence-position prov
   (seed 42 by default). It uses the matched Article only as a retrieval-hit proxy; it does
   not use `long_answer`, `final_decision`, or `context` as input.
 
-## Evaluation plan
+## Evaluation framework
 
-- Retrieval: Recall@5, Recall@10, MRR.
-- Generation: ROUGE-L and BERTScore against PubMedQA `long_answer`.
-- Filter PubMedQA rows by PubMed ID against the ingested paper set.
-- Phase 1 persists questions and ground-truth fields only in the isolated evaluation
-  artifact; those fields are consumed for evaluation only and are not added to retrieval
-  chunks, embeddings, or the knowledge graph.
-- Report failed lookups, excluded rows, and metric caveats rather than silently dropping them.
+- The Phase 4 dataset builder matches PubMedQA `pqa_labeled` rows to the 5,000-article
+  corpus by PMID, records every exclusion with a reason, and samples deterministically
+  with `random.Random(seed)`.
+- Only `pubid`, `question`, and `long_answer` are read during dataset preparation.
+  Retrieval and generation receive only the question and retrieved evidence; reference
+  answers are held separately and used only by metric code after generation.
+- Retrieval metrics are Recall@5, Recall@10, and MRR. The target Article is a retrieval
+  proxy; duplicate Article IDs are collapsed at first occurrence.
+- The offline evaluator performs exact cosine search over the stored fixed, sentence, and
+  semantic embeddings. This allows chunking-strategy comparison without Neo4j.
+- The Neo4j evaluator reuses the Phase 3 retriever for semantic vector-only and
+  graph-expanded results. Graph expansion is only available for semantic chunks because
+  that is what the Phase 2 graph contains.
+- Generation metrics are ROUGE-L and BERTScore against PubMedQA `long_answer`. They are
+  optional, score only real generated answers, and record missing answers instead of
+  fabricating them.
+- Reports contain aggregate and per-question retrieval results. Reference answers are
+  absent from retrieval and per-question sections; a runtime leakage guard checks the
+  serialized report.
+- Report failed lookups, excluded rows, unavailable backends, and metric caveats rather
+  than silently dropping them.
+- See `docs/phase4_evaluation.md` for commands, formulas, current results, and limits.
 
 ## Failure handling principles
 

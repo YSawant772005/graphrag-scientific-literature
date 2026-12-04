@@ -28,7 +28,11 @@ Phase 3 retrieval and evidence-grounded answer generation are implemented. The l
 retrieval path is covered by an opt-in, read-only Neo4j integration test. Running actual
 generation still requires an available provider configured in `.env`; provider credentials
 and evaluation answers are never embedded in the graph or sent as retrieval context.
-Phases 4 and 5 are not implemented.
+
+Phase 4 adds a reproducible evaluation framework. The 200-question offline retrieval
+comparison has been executed on the local artifacts; graph-expanded retrieval was not
+measured because Neo4j was unavailable, and generation metrics have not been run because
+no live generated answers exist yet. Phase 5 is not implemented.
 
 ## Scope and roadmap
 
@@ -55,8 +59,11 @@ Phases 4 and 5 are not implemented.
    - Configurable OpenAI/Ollama/TGI-compatible answer generation
    - Seeded PubMedQA retrieval comparison; generation requires a running configured provider
 
-5. **Phase 4 — Evaluation**
-   - Recall@5, Recall@10, MRR, ROUGE-L, BERTScore
+5. **Phase 4 — Evaluation** *(implemented; retrieval executed offline)*
+   - Deterministic 200-question PubMedQA sample with recorded exclusions and leakage guards
+   - Recall@5, Recall@10, and MRR for vector-only and graph-expanded retrieval
+   - Fixed-token, sentence-boundary, and semantic chunking comparison where artifacts exist
+   - Optional ROUGE-L and BERTScore generation evaluation when real answers are supplied
 
 6. **Phase 5 — Optimization and demo**
    - Prompt/graph tuning and a Streamlit demo
@@ -83,7 +90,7 @@ graphrag-scientific-literature/
 ├── reports/
 │   ├── figures/
 │   └── tables/
-├── scripts/          # Phase 1, Phase 2, and Phase 3 runners
+├── scripts/          # Phase 1, Phase 2, Phase 3, and Phase 4 runners
 ├── src/sci_graphrag/
 │   ├── config/
 │   │   ├── __init__.py
@@ -91,6 +98,7 @@ graphrag-scientific-literature/
 │   ├── graph/        # Neo4j schema, entity extraction, and Phase 2 ingestion
 │   ├── retrieval/    # vector search, shared-Entity expansion, ranking, comparison
 │   ├── generation/   # evidence-bounded OpenAI/Ollama/TGI-compatible generation
+│   ├── evaluation/   # Phase 4 dataset, metrics, reports, and charts
 │   ├── ingestion/
 │   ├── chunking/
 │   ├── embeddings/
@@ -109,8 +117,10 @@ graphrag-scientific-literature/
 └── pyproject.toml
 ```
 
-The evaluation runner compares vector-only and graph-expanded retrieval on a seeded
-PubMedQA sample. Phase 4 metric evaluation and the Phase 5 UI remain out of scope.
+The Phase 4 evaluation runner compares vector-only and graph-expanded retrieval on a
+seeded PubMedQA sample, compares the three chunking strategies with exact vector search,
+and optionally scores ROUGE-L and BERTScore when generated answers are supplied. The
+Phase 5 UI remains out of scope.
 
 ## Local setup
 
@@ -154,6 +164,22 @@ provider, model, base URL, and any local API key through `.env`; the runner neve
 providers automatically. Use `--output <path>` to save a JSON copy of the comparison.
 See [`docs/phase3_retrieval.md`](docs/phase3_retrieval.md) for the ranking method, provider
 configuration, and interpretation limits.
+
+Run the Phase 4 evaluation after installing the metric dependencies:
+
+```powershell
+python -m pip install -e ".[phase4]"
+python scripts/run_phase4_evaluation.py `
+  --sample-size 200 --seed 42 --top-k 10 --mode offline
+```
+
+`--mode offline` uses exact in-memory vector search and needs neither Neo4j nor an LLM.
+`--mode all` also attempts semantic vector and graph-expanded retrieval against Neo4j and
+records unavailability without discarding the offline results. `--mode neo4j` makes Neo4j
+mandatory. Add `--generate` to score live answers, or `--predictions <path>` to score
+precomputed answers. Generation metrics are only produced when actual answers exist; no
+answers are fabricated. See [`docs/phase4_evaluation.md`](docs/phase4_evaluation.md) for
+the dataset rules, metric formulas, current results, and limitations.
 
 Run checks:
 
@@ -209,6 +235,7 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 - `docs/data_sources.md` — approved PubMedQA/NCBI sources, exact query, and selection procedure
 - `docs/phase2_knowledge_graph.md` — graph schema, setup, ingestion, entities, vector index, and inspection queries
 - `docs/phase3_retrieval.md` — retrieval, graph expansion, ranking, generation, and comparison runner
+- `docs/phase4_evaluation.md` — evaluation dataset, metrics, results, reproducibility, and limitations
 - `docs/decisions.md` — architecture decision records and version verification notes
 
 ## Git discipline

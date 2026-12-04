@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes the GraphRAG scientific-literature system. Phases 0–4 and the
-Phase 5.2 interactive evidence-exploration application are implemented.
+Phase 5.3 interactive evidence-grounded application are implemented.
 
 ## System goal
 
@@ -37,6 +37,7 @@ flowchart LR
 | 4 | Phase 1 artifacts + Phase 3 retrieval + PubMedQA references | Recall@5/10, MRR, ROUGE-L, BERTScore, reports, charts | Local metric models; optional Neo4j and LLM |
 | 5.1 | Existing Phase 1–3 components | Interactive question, evidence, answer, and graph interface | Streamlit browser; Neo4j; optional configured LLM |
 | 5.2 | Phase 5.1 result state and bounded subgraphs | Citation navigation, graph focus/inspection, session history, optional strategy comparison | Streamlit session; Neo4j; optional configured LLM |
+| 5.3 | Retrieved evidence and explicit provider configuration | Bounded evidence-grounded generation, strict citation validation, optional provider-backed query decomposition | Neo4j; selected OpenAI, Ollama, or TGI provider |
 
 ## Package design
 
@@ -81,8 +82,15 @@ existing `sci_graphrag` components and does not duplicate retrieval or generatio
   helpers. Citation IDs are resolved again against the retrieved chunks before display.
   Search history is capped at ten entries and is not persisted outside Streamlit session
   state.
-- Query decomposition is an explicitly unavailable integration placeholder; no
-  decomposition algorithm is introduced.
+- `AnswerGenerator` constructs a bounded context from deduplicated retrieved chunks,
+  article metadata, and source passages. It sends a structured scientific prompt to only
+  the explicitly selected provider and rejects malformed or unsupported citations.
+- `ProviderBackedQueryDecomposer` makes an opt-in provider call, validates its bounded
+  subquestions, searches the original question plus those subquestions, then merges
+  evidence in retrieval order and deduplicates Chunk IDs without reranking.
+- Provider status checks use non-generation health/model-list endpoints. Credentials are
+  held as `SecretStr`, are not displayed, and are not logged. Provider failure does not
+  trigger fallback to another provider or fabricated output.
 
 See [`phase5_application.md`](phase5_application.md) for installation, environment
 configuration, commands, and operational limits.
@@ -147,8 +155,14 @@ All strategies preserve paper, chunk, token-position, and sentence-position prov
   candidates with the documented equal-weight baseline in
   [`docs/phase3_retrieval.md`](phase3_retrieval.md).
 - Generate structured answers through the configured OpenAI, Ollama, or TGI-compatible
-  provider. Validate citation Chunk IDs against the supplied evidence; return an explicit
-  insufficiency response when evidence is empty or the model says it is insufficient.
+  provider. Bound context by configured context/output limits, preserve each chunk's
+  identifiers/title/text, and validate citations against supplied evidence. Return an
+  explicit insufficiency state rather than a fallback answer. PubMedQA references remain
+  isolated from generation.
+- Optional decomposition asks the selected provider whether it is useful, validates a
+  bounded set of relevant subquestions, retrieves both the original and subquestions,
+  and merges/deduplicates evidence in retrieval order. It is not claimed to improve
+  retrieval.
 - Retrieval and generation are separate components. Neither writes to Neo4j.
 - The diagnostic PubMedQA comparison selects 10 PMID-matched questions deterministically
   (seed 42 by default). It uses the matched Article only as a retrieval-hit proxy; it does

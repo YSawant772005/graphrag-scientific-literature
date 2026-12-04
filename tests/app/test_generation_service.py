@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from urllib.error import HTTPError, URLError
 
 import pytest
 from pydantic import SecretStr
@@ -25,6 +27,20 @@ from sci_graphrag.generation import (
 from tests.app.helpers import make_chunk
 
 
+class _ProviderResponse:
+    def __init__(self, value: object) -> None:
+        self.payload = json.dumps(value).encode("utf-8")
+
+    def __enter__(self) -> _ProviderResponse:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def read(self, _limit: int = -1) -> bytes:
+        return self.payload
+
+
 def _answer() -> GeneratedAnswer:
     return GeneratedAnswer(
         answer="The retrieved evidence supports the association.",
@@ -41,7 +57,7 @@ class FakeGenerator:
     error: Exception | None = None
     calls: list[tuple[str, int]] = field(default_factory=list)
 
-    def generate(self, question, evidence):
+    def generate(self, question, evidence, *, article_titles=None):
         self.calls.append((question, len(evidence)))
         if self.error is not None:
             raise self.error
@@ -171,13 +187,165 @@ def test_openai_without_key_is_unavailable() -> None:
     assert "OPENAI_API_KEY" in status.message
 
 
-def test_openai_with_key_is_available() -> None:
+def test_openai_with_key_checks_model_availability_without_generation_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     settings = get_settings().model_copy(
-        update={"llm": LLMSettings(provider="openai", api_key=SecretStr("test-key"))}
+        update={
+            "llm": LLMSettings(
+                provider="openai",
+                api_key=SecretStr("test-key"),
+                openai_model="gpt-4o-mini",
+            )
+        }
     )
+
+    def fake_urlopen(request, *, timeout):
+        assert request.full_url == "https://api.openai.com/v1/models"
+        assert request.get_header("Authorization") == "Bearer test-key"
+        assert timeout == 1.0
+        return _ProviderResponse({"data": [{"id": "gpt-4o-mini"}]})
+
+    monkeypatch.setattr("app.services.generation_service.urlopen", fake_urlopen)
     status = check_provider_availability(settings)
+
     assert status.available is True
-    assert "credentials are configured" in status.message
+    assert "does not submit a billable generation request" in status.message
+    assert "test-key" not in status.message
+
+
+def test_tgi_health_check_uses_root_health_path_without_generation_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings().model_copy(
+        update={
+            "llm": LLMSettings(
+                provider="tgi",
+                tgi_base_url="http://localhost:8080/v1",
+                api_key=SecretStr("tgi-test-key"),
+            )
+        }
+    )
+    requests = []
+
+    def fake_urlopen(request, *, timeout):
+        requests.append(request)
+        return _ProviderResponse({"status": "ok"})
+
+    monkeypatch.setattr("app.services.generation_service.urlopen", fake_urlopen)
+
+    status = check_provider_availability(settings)
+
+    assert status.available is True
+    assert requests[0].full_url == "http://localhost:8080/health"
+    assert requests[0].get_header("Authorization") == "Bearer tgi-test-key"
+    assert "tgi-test-key" not in status.message
+
+
+def test_openai_configured_model_must_be_present_in_model_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings().model_copy(
+        update={
+            "llm": LLMSettings(
+                provider="openai",
+                api_key=SecretStr("test-key"),
+                openai_model="unavailable-model",
+            )
+        }
+    )
+    monkeypatch.setattr(
+        "app.services.generation_service.urlopen",
+        lambda *_args, **_kwargs: _ProviderResponse({"data": [{"id": "another-model"}]}),
+    )
+
+    status = check_provider_availability(settings)
+
+    assert status.available is False
+    assert "unavailable-model" in status.message
+    assert "not available" in status.message
+
+
+def test_ollama_reachable_but_missing_model_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings().model_copy(
+        update={
+            "llm": LLMSettings(
+                provider="ollama",
+                ollama_model="not-installed",
+                ollama_base_url="http://localhost:11434",
+            )
+        }
+    )
+    monkeypatch.setattr(
+        "app.services.generation_service.urlopen",
+        lambda *_args, **_kwargs: _ProviderResponse({"models": [{"name": "another-model:latest"}]}),
+    )
+
+    status = check_provider_availability(settings)
+
+    assert status.available is False
+    assert "not-installed" in status.message
+    assert "not installed" in status.message
+
+
+def test_ollama_invalid_model_list_is_reported_without_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings().model_copy(update={"llm": LLMSettings(provider="ollama")})
+    monkeypatch.setattr(
+        "app.services.generation_service.urlopen",
+        lambda *_args, **_kwargs: _ProviderResponse({"unexpected": "private-response"}),
+    )
+
+    status = check_provider_availability(settings)
+
+    assert status.available is False
+    assert "invalid model-list response" in status.message
+    assert "private-response" not in status.message
+
+
+def test_provider_status_hides_api_error_body_and_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings().model_copy(
+        update={
+            "llm": LLMSettings(
+                provider="openai",
+                api_key=SecretStr("private-test-key"),
+            )
+        }
+    )
+
+    def fail_with_http_error(*_args, **_kwargs):
+        raise HTTPError("https://provider.invalid", 401, "private-test-key", None, None)
+
+    monkeypatch.setattr("app.services.generation_service.urlopen", fail_with_http_error)
+
+    status = check_provider_availability(settings)
+
+    assert status.available is False
+    assert "HTTP 401" in status.message
+    assert "private-test-key" not in status.message
+
+
+def test_provider_status_reports_connection_failures_without_raw_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings().model_copy(
+        update={"llm": LLMSettings(provider="ollama", ollama_base_url="http://localhost:11434")}
+    )
+    monkeypatch.setattr(
+        "app.services.generation_service.urlopen",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(URLError("private detail")),
+    )
+
+    status = check_provider_availability(settings)
+
+    assert status.available is False
+    assert "unavailable" in status.message
+    assert "private detail" not in status.message
 
 
 @pytest.mark.parametrize(

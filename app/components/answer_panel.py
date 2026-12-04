@@ -7,20 +7,13 @@ import streamlit as st
 from app.services.generation_service import GenerationOutcome
 from app.services.graph_service import GraphSubgraph
 from app.services.retrieval_service import RetrievalOutcome
-from app.utils.formatting import build_citation_summary, format_score, safe_text
+from app.utils.formatting import (
+    article_titles_from_subgraph,
+    build_citation_summary,
+    format_score,
+    safe_text,
+)
 from app.utils.state import set_evidence_focus
-
-
-def _article_titles(subgraph: GraphSubgraph | None) -> dict[str, str]:
-    if subgraph is None:
-        return {}
-    return {
-        node.node_id.removeprefix("article:"): node.label
-        for node in subgraph.nodes
-        if node.kind == "article"
-        and node.node_id.startswith("article:")
-        and node.label != f"PMID {node.node_id.removeprefix('article:')}"
-    }
 
 
 def _render_citations(
@@ -36,12 +29,12 @@ def _render_citations(
         return
 
     st.markdown("**Citations**")
-    article_titles = _article_titles(subgraph)
+    article_titles = article_titles_from_subgraph(subgraph)
     for view in summary.verified:
         chunk = view.chunk
         if chunk is None:
             continue
-        title = article_titles.get(chunk.article_id)
+        title = view.citation.article_title or article_titles.get(chunk.article_id)
         st.markdown(f"**PMID {chunk.article_id}** · `{chunk.chunk_id}`")
         if title:
             st.text(safe_text(title, limit=120))

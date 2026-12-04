@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.services.graph_service import GraphSubgraph
 from sci_graphrag.generation import AnswerCitation, GeneratedAnswer
 from sci_graphrag.retrieval import RetrievedChunk
 
@@ -60,6 +61,21 @@ def group_chunks_by_article(
     return {article_id: tuple(items) for article_id, items in grouped.items()}
 
 
+def article_titles_from_subgraph(subgraph: GraphSubgraph | None) -> dict[str, str]:
+    """Return only persisted Article titles from the supplied query-scoped subgraph."""
+    if subgraph is None:
+        return {}
+    titles: dict[str, str] = {}
+    for node in subgraph.nodes:
+        if node.kind != "article" or not node.node_id.startswith("article:"):
+            continue
+        article_id = node.node_id.removeprefix("article:")
+        title = node.article_title or node.label
+        if title != f"PMID {article_id}":
+            titles[article_id] = title
+    return titles
+
+
 @dataclass(frozen=True)
 class CitationView:
     """A citation paired with the retrieved Chunk it must refer to."""
@@ -100,7 +116,11 @@ def build_citation_summary(
     unverified = 0
     for citation in answer.citations:
         chunk = lookup.get(citation.chunk_id)
-        verified = chunk is not None and chunk.article_id == citation.article_id
+        verified = (
+            chunk is not None
+            and chunk.article_id == citation.article_id
+            and (citation.source_text is None or citation.source_text == chunk.text)
+        )
         if not verified:
             unverified += 1
         views.append(CitationView(citation=citation, chunk=chunk, verified=verified))
@@ -110,6 +130,7 @@ def build_citation_summary(
 __all__ = [
     "CitationSummary",
     "CitationView",
+    "article_titles_from_subgraph",
     "build_citation_summary",
     "chunk_lookup",
     "deduplicate_display_chunks",

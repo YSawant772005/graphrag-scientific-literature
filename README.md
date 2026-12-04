@@ -36,8 +36,10 @@ materially on this sample, so it is reported as a negative result rather than a 
 claim. Generation metrics have not been run because Ollama is not installed and no
 genuine generated answers exist. Phase 5.1 added a Streamlit application foundation.
 Phase 5.2 adds evidence navigation, bounded graph inspection, session-only search history,
-and optional strategy comparison; neither phase changes production retrieval, graph data,
-or model artifacts.
+and optional strategy comparison. Phase 5.3 adds configurable provider checks,
+evidence-grounded generation with strict citation validation, and opt-in provider-backed
+query decomposition. These phases do not change production retrieval, graph data, or model
+artifacts.
 
 ## Scope and roadmap
 
@@ -80,6 +82,12 @@ or model artifacts.
    - Bounded graph focus and node inspection, plus session-only search history
    - Optional strategy comparison using separate existing retrieval passes; no ranking or
      data changes
+8. **Phase 5.3 — Evidence-grounded generation and query intelligence** *(implemented)*
+   - Explicit OpenAI, Ollama, or TGI provider configuration; no silent provider fallback
+   - Bounded retrieved-evidence context, structured scientific prompt, and strict
+     retrieved-Chunk citation checks
+   - Optional provider-backed decomposition with bounded/relevant subquestions and
+     deduplicated retrieval; no claim of improved quality
 
 Each phase requires explicit approval before implementation begins.
 
@@ -104,7 +112,7 @@ graphrag-scientific-literature/
 ├── reports/
 │   ├── figures/
 │   └── tables/
-├── scripts/          # Phase 1, Phase 2, Phase 3, and Phase 4 runners
+├── scripts/          # Phase 1–4 runners and the Phase 5 live-generation smoke check
 ├── src/sci_graphrag/
 │   ├── config/
 │   │   ├── __init__.py
@@ -134,7 +142,7 @@ graphrag-scientific-literature/
 The Phase 4 evaluation runner compares vector-only and graph-expanded retrieval on a
 seeded PubMedQA sample, compares the three chunking strategies with exact vector search,
 and optionally scores ROUGE-L and BERTScore when generated answers are supplied. The
-interactive Phase 5.2 application reuses the existing pipeline and is documented in
+interactive Phase 5.3 application reuses the existing pipeline and is documented in
 [`docs/phase5_application.md`](docs/phase5_application.md).
 
 ## Local setup
@@ -208,8 +216,11 @@ Vector-only retrieval is selected by default. Graph-expanded retrieval is marked
 experimental; optional comparison runs both retrieval strategies independently and
 generates the answer from only the selected strategy. Search history remains in the
 current Streamlit session. Answer generation uses only the configured provider and never
-falls back to a mock answer. See [`docs/phase5_application.md`](docs/phase5_application.md)
-for configuration, startup, data flow, and troubleshooting.
+falls back to a mock answer. Optional query decomposition is provider-backed and does not
+claim retrieval improvement. To run the reproducible live-generation smoke check after
+configuring a provider and Neo4j, use `python scripts/run_live_generation_smoke.py`. See
+[`docs/phase5_application.md`](docs/phase5_application.md) for provider setup, startup,
+data flow, and troubleshooting.
 
 Run checks:
 
@@ -244,7 +255,10 @@ GRAPHRAG_DATASET__SEED=42
 GRAPHRAG_EMBEDDING__DIMENSION=384
 ```
 
-Unprefixed compatibility aliases are supported for `HF_TOKEN`, `NCBI_API_KEY`, `NCBI_EMAIL`, `OPENAI_API_KEY`, and `NEO4J_PASSWORD`.
+Unprefixed compatibility aliases are supported for `HF_TOKEN`, `NCBI_API_KEY`,
+`NCBI_EMAIL`, `OPENAI_API_KEY` (OpenAI only), `TGI_API_KEY` (TGI only), and
+`NEO4J_PASSWORD`. See `.env.example` for provider-specific models, endpoints, and bounded
+context/decomposition settings.
 
 ## Neo4j, APOC, and GDS
 

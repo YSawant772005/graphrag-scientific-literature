@@ -8,12 +8,14 @@ from typing import Any
 import pytest
 
 from app.services.graph_service import GraphService, GraphServiceError
+from app.utils.formatting import article_titles_from_subgraph
 from sci_graphrag.graph.neo4j import Neo4jConnectionError
 
 
 class FakeSession:
-    def __init__(self) -> None:
+    def __init__(self, *, title: str = "A study") -> None:
         self.calls: list[tuple[str, Mapping[str, Any] | None]] = []
+        self.title = title
 
     def __enter__(self) -> FakeSession:
         return self
@@ -30,7 +32,7 @@ class FakeSession:
                     "chunk_article_id": "40000001",
                     "text_preview": "Evidence passage",
                     "article_id": "40000001",
-                    "title": "A study",
+                    "title": self.title,
                     "pub_date": "2024",
                 },
                 {
@@ -83,6 +85,16 @@ def test_fetch_subgraph_maps_only_persisted_relationships() -> None:
         for query, _ in session.calls
     )
     assert session.calls[0][1] == {"chunk_ids": ["chunk-a", "chunk-b"]}
+
+
+def test_full_persisted_article_title_is_preserved_for_generation_context() -> None:
+    title = "A long scientific article title that exceeds the graph display label limit"
+    subgraph = GraphService(FakeConnection(FakeSession(title=title))).fetch_subgraph(["chunk-a"])
+    article_node = next(node for node in subgraph.nodes if node.kind == "article")
+
+    assert len(article_node.label) < len(title)
+    assert article_node.article_title == title
+    assert article_titles_from_subgraph(subgraph)["40000001"] == title
 
 
 def test_empty_chunk_list_does_not_open_neo4j_session() -> None:

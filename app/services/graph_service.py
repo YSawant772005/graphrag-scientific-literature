@@ -45,6 +45,7 @@ class GraphNode:
     kind: NodeKind
     label: str
     detail: str = ""
+    article_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -225,6 +226,9 @@ class GraphService:
                     kind="article",
                     label=title or f"PMID {article_id}",
                     detail=" · ".join(part for part in (f"PMID {article_id}", pub_date) if part),
+                    article_title=(
+                        row["title"].strip() or None if isinstance(row.get("title"), str) else None
+                    ),
                 )
                 edge_key = (article_node_id, chunk_node_id, "HAS_CHUNK")
                 edges[edge_key] = GraphEdge(

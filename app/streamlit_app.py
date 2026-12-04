@@ -33,6 +33,7 @@ from app.components.query_form import (
 )
 from app.components.status import render_service_status
 from app.services.generation_service import (
+    GenerationError,
     GenerationOutcome,
     GenerationService,
     ProviderStatus,
@@ -40,16 +41,25 @@ from app.services.generation_service import (
     provider_endpoint,
     provider_model,
 )
-from app.services.graph_service import GraphService, GraphServiceError
+from app.services.graph_service import GraphService, GraphServiceError, GraphSubgraph
+from app.services.query_decomposition import (
+    ProviderBackedQueryDecomposer,
+    QueryDecompositionError,
+    QueryDecompositionResult,
+    QueryDecompositionUnavailable,
+)
 from app.services.retrieval_service import (
+    MAX_QUERY_LENGTH,
     RetrievalComparison,
     RetrievalOptions,
     RetrievalOutcome,
     RetrievalService,
     RetrievalServiceError,
+    merge_retrieval_outcomes,
 )
 from app.services.runtime import AppRuntime, Neo4jStatus, create_runtime, probe_neo4j
 from app.utils.config import AppConfigurationError, load_settings, safe_endpoint
+from app.utils.formatting import article_titles_from_subgraph
 from app.utils.state import (
     ensure_session_state,
     store_generation_outcome,
@@ -167,9 +177,14 @@ def _generate_answer(
     settings: Settings,
     question: str,
     retrieval: RetrievalOutcome,
+    subgraph: GraphSubgraph | None = None,
 ) -> GenerationOutcome:
     service = GenerationService(settings)
-    return service.generate(question, retrieval.chunks)
+    return service.generate(
+        question,
+        retrieval.chunks,
+        article_titles=article_titles_from_subgraph(subgraph),
+    )
 
 
 def _run_search(
@@ -177,15 +192,71 @@ def _run_search(
     submission: QuerySubmission,
     options: RetrievalOptions,
 ) -> None:
+    if not submission.query.strip():
+        message = "Enter a non-empty scientific question."
+        store_search_error(st.session_state, message)
+        st.error(message)
+        return
+    if len(submission.query.strip()) > MAX_QUERY_LENGTH:
+        message = f"The question must be {MAX_QUERY_LENGTH:,} characters or fewer."
+        store_search_error(st.session_state, message)
+        st.error(message)
+        return
+
+    comparison: RetrievalComparison | None = None
+    decomposition: QueryDecompositionResult | None = None
+    if submission.decompose_query:
+        try:
+            decomposition = ProviderBackedQueryDecomposer(settings).decompose(submission.query)
+        except QueryDecompositionUnavailable as exc:
+            decomposition = QueryDecompositionResult(
+                original_question=submission.query,
+                used=False,
+                subquestions=(),
+                message=str(exc),
+            )
+        except (GenerationError, QueryDecompositionError):
+            LOGGER.error("Configured provider could not decompose the question.")
+            decomposition = QueryDecompositionResult(
+                original_question=submission.query,
+                used=False,
+                subquestions=(),
+                message=(
+                    "Query decomposition failed. The original question will be searched "
+                    "without decomposition."
+                ),
+            )
+    queries = [submission.query]
+    if decomposition is not None and decomposition.used:
+        queries.extend(decomposition.subquestions)
+
     try:
         runtime = _cached_runtime()
         retrieval_service = RetrievalService(runtime.retriever)
-        comparison: RetrievalComparison | None = None
         if submission.compare_strategies:
-            comparison = retrieval_service.compare(submission.query, top_k=options.top_k)
+            query_comparisons = [
+                retrieval_service.compare(query, top_k=options.top_k) for query in queries
+            ]
+            comparison = RetrievalComparison(
+                vector_only=merge_retrieval_outcomes(
+                    [item.vector_only for item in query_comparisons],
+                    original_query=submission.query,
+                    options=RetrievalOptions(mode="vector", top_k=options.top_k),
+                ),
+                graph_expanded=merge_retrieval_outcomes(
+                    [item.graph_expanded for item in query_comparisons],
+                    original_query=submission.query,
+                    options=RetrievalOptions(mode="graph", top_k=options.top_k),
+                ),
+            )
             retrieval = comparison.selected(options.mode)
         else:
-            retrieval = retrieval_service.search(submission.query, options)
+            query_outcomes = [retrieval_service.search(query, options) for query in queries]
+            retrieval = merge_retrieval_outcomes(
+                query_outcomes,
+                original_query=submission.query,
+                options=options,
+            )
     except RetrievalServiceError as exc:
         if isinstance(exc.__cause__, Neo4jConnectionError):
             cached_runtime = _cached_runtime()
@@ -215,18 +286,19 @@ def _run_search(
     graph_error = None
     try:
         with st.spinner("Loading the query-scoped knowledge graph…"):
-            subgraph = GraphService(runtime.connection).fetch_subgraph(
-                list(
-                    dict.fromkeys(
-                        chunk.chunk_id
-                        for outcome in (
-                            (comparison.vector_only, comparison.graph_expanded)
-                            if comparison is not None
-                            else (retrieval,)
-                        )
-                        for chunk in outcome.chunks
+            chunk_ids = list(
+                dict.fromkeys(
+                    chunk.chunk_id
+                    for outcome in (
+                        (comparison.vector_only, comparison.graph_expanded)
+                        if comparison is not None
+                        else (retrieval,)
                     )
-                ),
+                    for chunk in outcome.chunks
+                )
+            )[:50]
+            subgraph = GraphService(runtime.connection).fetch_subgraph(
+                chunk_ids,
                 max_entities=60,
             )
     except GraphServiceError as exc:
@@ -237,7 +309,7 @@ def _run_search(
 
     if submission.generate_answer:
         with st.spinner("Generating an evidence-grounded answer…"):
-            generation = _generate_answer(settings, submission.query, retrieval)
+            generation = _generate_answer(settings, submission.query, retrieval, subgraph)
     else:
         generation = _generation_disabled(settings)
 
@@ -250,6 +322,7 @@ def _run_search(
         subgraph=subgraph,
         graph_error=graph_error,
         comparison=comparison,
+        decomposition=decomposition,
     )
 
 
@@ -302,11 +375,29 @@ def main() -> None:
                 settings,
                 st.session_state.get("last_query") or st.session_state.get("question_text", ""),
                 retrieval,
+                subgraph,
             )
             store_generation_outcome(st.session_state, generation)
         st.rerun()
 
     comparison = st.session_state.get("retrieval_comparison")
+    decomposition = st.session_state.get("decomposition_result")
+    if decomposition is not None:
+        if decomposition.used:
+            st.info(
+                f"Query decomposition used: the original question plus "
+                f"{len(decomposition.subquestions)} validated subquestions were searched. "
+                "This workflow is experimental; no improvement claim is made."
+            )
+            with st.expander("Inspect decomposition inputs"):
+                st.text(decomposition.original_question)
+                for subquestion in decomposition.subquestions:
+                    st.text(f"• {subquestion}")
+        elif st.session_state.get("decompose_query"):
+            if "judged that" in decomposition.message:
+                st.caption(decomposition.message)
+            else:
+                st.warning(decomposition.message)
     render_evidence(retrieval, comparison, subgraph)
     render_graph_panel(
         subgraph,

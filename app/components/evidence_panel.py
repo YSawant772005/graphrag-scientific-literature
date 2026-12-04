@@ -6,19 +6,11 @@ import streamlit as st
 
 from app.services.graph_service import GraphSubgraph
 from app.services.retrieval_service import RetrievalComparison, RetrievalOutcome
-from app.utils.formatting import format_score, group_chunks_by_article
-
-
-def _article_titles(subgraph: GraphSubgraph | None) -> dict[str, str]:
-    if subgraph is None:
-        return {}
-    return {
-        node.node_id.removeprefix("article:"): node.label
-        for node in subgraph.nodes
-        if node.kind == "article"
-        and node.node_id.startswith("article:")
-        and node.label != f"PMID {node.node_id.removeprefix('article:')}"
-    }
+from app.utils.formatting import (
+    article_titles_from_subgraph,
+    format_score,
+    group_chunks_by_article,
+)
 
 
 def _render_retrieval(
@@ -108,7 +100,7 @@ def render_evidence(
         st.info("Retrieved Articles and Chunks will appear here after a search.")
         return
 
-    article_titles = _article_titles(subgraph)
+    article_titles = article_titles_from_subgraph(subgraph)
     focused_chunk_id = st.session_state.get("evidence_focus_chunk_id")
     if comparison is None:
         _render_retrieval(

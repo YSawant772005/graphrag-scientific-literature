@@ -1,4 +1,4 @@
-"""Application scope, limitations, and optional query-decomposition placeholder."""
+"""Application scope, limitations, and query-decomposition configuration."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from sci_graphrag.config import Settings
 
 
 def render_about(settings: Settings) -> None:
-    """Render scope, limitations, and the reserved query-decomposition interface."""
+    """Render scope, limitations, and provider-backed query-decomposition status."""
     with st.expander("About this application and its limits"):
         st.markdown(
             """
@@ -47,19 +47,16 @@ def render_about(settings: Settings) -> None:
             f"Provider: {provider} · Model: {model} · Neo4j: {safe_endpoint(settings.graph.uri)}"
         )
 
-    with st.expander("Optional query decomposition (interface only)"):
+    with st.expander("Optional provider-backed query decomposition"):
         status = ProviderBackedQueryDecomposer(settings).status()
-        st.info(status.message)
-        st.text_area(
-            "Decomposition preview",
-            value="Not implemented in Phase 5.1.",
-            disabled=True,
-            height=80,
-        )
+        if status.available:
+            st.info(status.message)
+        else:
+            st.warning(status.message)
         st.caption(
-            "The integration point is `app/services/query_decomposition.py`. A future "
-            "implementation must use a reviewed provider prompt and validate every "
-            "sub-question before retrieval."
+            "When enabled for a search, the configured provider decides whether the "
+            "original question needs focused subquestions. Each subquestion is validated "
+            "before retrieval; no retrieval-quality improvement is claimed."
         )
 
 

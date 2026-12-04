@@ -181,12 +181,20 @@ class LLMSettings(BaseModel):
     api_key: SecretStr | None = None
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, gt=0)
+    context_window_tokens: int = Field(default=8192, gt=0)
     timeout_seconds: float = Field(default=60.0, gt=0.0)
+    max_subquestions: int = Field(default=4, ge=2, le=8)
 
     @model_validator(mode="after")
     def load_standard_api_key_alias(self) -> LLMSettings:
-        if self.api_key is None:
+        if self.max_tokens >= self.context_window_tokens:
+            raise ValueError("llm.max_tokens must be smaller than llm.context_window_tokens")
+        if self.api_key is not None:
+            return self
+        if self.provider == "openai":
             self.api_key = _secret_from_env("OPENAI_API_KEY")
+        elif self.provider == "tgi":
+            self.api_key = _secret_from_env("TGI_API_KEY")
         return self
 
 

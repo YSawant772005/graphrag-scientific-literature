@@ -23,8 +23,14 @@ def render_search_history(state: MutableMapping[str, Any]) -> None:
             query_column, restore_column = st.columns([5, 1])
             query_column.text(safe_text(entry.query, limit=180))
             comparison_label = " · both strategies" if entry.comparison is not None else ""
+            decomposition_label = (
+                " · decomposed"
+                if entry.decomposition is not None and entry.decomposition.used
+                else ""
+            )
             query_column.caption(
-                f"{entry.options.label} · top-{entry.options.top_k}{comparison_label}"
+                f"{entry.options.label} · top-{entry.options.top_k}"
+                f"{comparison_label}{decomposition_label}"
             )
             if restore_column.button("Restore", key=f"restore-search-{index}"):
                 restore_search_history(state, entry)

@@ -74,6 +74,7 @@ def test_standard_secret_aliases_are_supported(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("HF_TOKEN", "hf-test-token")
     monkeypatch.setenv("NCBI_API_KEY", "ncbi-test-key")
     monkeypatch.setenv("NCBI_EMAIL", "researcher@example.org")
+    monkeypatch.setenv("GRAPHRAG_LLM__PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
     monkeypatch.setenv("NEO4J_PASSWORD", "neo4j-test-password")
 
@@ -88,6 +89,52 @@ def test_standard_secret_aliases_are_supported(monkeypatch: pytest.MonkeyPatch) 
     assert settings.llm.api_key.get_secret_value() == "openai-test-key"
     assert isinstance(settings.graph.password, SecretStr)
     assert settings.graph.password.get_secret_value() == "neo4j-test-password"
+
+
+def test_openai_key_is_not_loaded_for_tgi_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GRAPHRAG_LLM__PROVIDER", "tgi")
+    monkeypatch.setenv("OPENAI_API_KEY", "do-not-send-to-tgi")
+    monkeypatch.setenv("TGI_API_KEY", "tgi-test-key")
+
+    settings = reload_settings()
+
+    assert settings.llm.api_key is not None
+    assert settings.llm.api_key.get_secret_value() == "tgi-test-key"
+
+
+def test_generic_llm_key_is_an_explicit_provider_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GRAPHRAG_LLM__PROVIDER", "tgi")
+    monkeypatch.setenv("GRAPHRAG_LLM__API_KEY", "explicit-generic-key")
+    monkeypatch.setenv("TGI_API_KEY", "provider-alias-key")
+
+    settings = reload_settings()
+
+    assert settings.llm.api_key is not None
+    assert settings.llm.api_key.get_secret_value() == "explicit-generic-key"
+
+
+def test_context_and_decomposition_settings_are_configurable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GRAPHRAG_LLM__CONTEXT_WINDOW_TOKENS", "4096")
+    monkeypatch.setenv("GRAPHRAG_LLM__MAX_TOKENS", "512")
+    monkeypatch.setenv("GRAPHRAG_LLM__MAX_SUBQUESTIONS", "6")
+
+    settings = reload_settings()
+
+    assert settings.llm.context_window_tokens == 4096
+    assert settings.llm.max_tokens == 512
+    assert settings.llm.max_subquestions == 6
+
+
+def test_context_window_must_reserve_output_tokens() -> None:
+    with pytest.raises(ValidationError, match="context_window_tokens"):
+        Settings(
+            _env_file=None,
+            llm={"context_window_tokens": 1024, "max_tokens": 1024},
+        )
 
 
 def test_neo4j_password_alias_is_loaded_from_dotenv(

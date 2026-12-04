@@ -21,6 +21,7 @@ def test_query_submission_trims_question_and_preserves_options() -> None:
     assert submission.query == "statins and mortality"
     assert submission.generate_answer is False
     assert submission.compare_strategies is True
+    assert submission.decompose_query is False
 
 
 def test_query_submission_uses_example_only_for_blank_question() -> None:
@@ -45,6 +46,19 @@ def test_query_submission_rejects_blank_question_without_example() -> None:
         )
         is None
     )
+
+
+def test_query_decomposition_is_opt_in() -> None:
+    submission = build_query_submission(
+        "A complex question?",
+        "(choose an example)",
+        generate_answer=False,
+        compare_strategies=False,
+        decompose_query=True,
+    )
+
+    assert submission is not None
+    assert submission.decompose_query is True
 
 
 @pytest.mark.parametrize(

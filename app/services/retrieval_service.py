@@ -8,6 +8,7 @@ duplicate display rows, and translates expected failures into safe messages for 
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
@@ -21,6 +22,7 @@ MODE_LABELS: dict[RetrievalMode, str] = {
     "vector": "Vector-only (recommended)",
     "graph": "Graph-expanded (experimental)",
 }
+MAX_QUERY_LENGTH = 2_000
 
 
 class RetrievalServiceError(RuntimeError):
@@ -97,6 +99,42 @@ class RetrievalComparison:
         return self.vector_only if mode == "vector" else self.graph_expanded
 
 
+def merge_retrieval_outcomes(
+    outcomes: Sequence[RetrievalOutcome],
+    *,
+    original_query: str,
+    options: RetrievalOptions,
+) -> RetrievalOutcome:
+    """Merge sequential query results in retrieval order without applying new ranking."""
+    if not outcomes:
+        raise ValueError("At least one retrieval outcome is required.")
+    if any(outcome.options != options for outcome in outcomes):
+        raise ValueError("Merged retrieval outcomes must use the same strategy and top-k.")
+
+    raw_ranked = tuple(chunk for outcome in outcomes for chunk in outcome.chunks)
+    ranked, cross_query_duplicates = _deduplicate_chunks(raw_ranked)
+    vector_results, _ = _deduplicate_chunks(
+        tuple(chunk for outcome in outcomes for chunk in outcome.result.vector_results)
+    )
+    graph_results, _ = _deduplicate_chunks(
+        tuple(chunk for outcome in outcomes for chunk in outcome.result.graph_expanded_results)
+    )
+    merged_result = replace(
+        outcomes[0].result,
+        query=original_query,
+        vector_results=vector_results,
+        graph_expanded_results=graph_results,
+        ranked_results=ranked,
+    )
+    return RetrievalOutcome(
+        result=merged_result,
+        options=options,
+        elapsed_seconds=sum(outcome.elapsed_seconds for outcome in outcomes),
+        duplicates_removed=sum(outcome.duplicates_removed for outcome in outcomes)
+        + cross_query_duplicates,
+    )
+
+
 class RetrieverProtocol(Protocol):
     """The subset of the production retriever used by the application."""
 
@@ -165,7 +203,7 @@ class RetrievalService:
         if not isinstance(query, str) or not query.strip():
             raise RetrievalServiceError("Enter a non-empty scientific question.")
         normalized_query = query.strip()
-        if len(normalized_query) > 2_000:
+        if len(normalized_query) > MAX_QUERY_LENGTH:
             raise RetrievalServiceError("The question must be 2,000 characters or fewer.")
 
         started = time.perf_counter()
@@ -197,6 +235,7 @@ class RetrievalService:
 
 __all__ = [
     "MODE_LABELS",
+    "MAX_QUERY_LENGTH",
     "RetrievalMode",
     "RetrievalComparison",
     "RetrievalOptions",
@@ -204,4 +243,5 @@ __all__ = [
     "RetrievalService",
     "RetrievalServiceError",
     "RetrieverProtocol",
+    "merge_retrieval_outcomes",
 ]

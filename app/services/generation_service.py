@@ -7,11 +7,14 @@ answer while retrieved evidence remains available separately.
 
 from __future__ import annotations
 
+import json
 import socket
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from app.services.retrieval_service import RetrievedChunk
 from app.utils.config import safe_endpoint
@@ -67,6 +70,8 @@ class GeneratorProtocol(Protocol):
         self,
         question: str,
         evidence: Sequence[RetrievedChunk],
+        *,
+        article_titles: Mapping[str, str] | None = None,
     ) -> GeneratedAnswer: ...
 
 
@@ -101,12 +106,7 @@ def check_provider_availability(
     timeout: float = 1.0,
     probe: ProviderProbe | None = None,
 ) -> ProviderStatus:
-    """Check provider reachability without sending a generation request.
-
-    For local HTTP providers this is a TCP reachability check, not a model check. A
-    reachable endpoint can still reject a request if the model is not installed, so
-    the UI reports reachability as a hint rather than a guarantee.
-    """
+    """Check provider/model availability without submitting a generation request."""
     provider = settings.llm.provider
     model = provider_model(settings)
     endpoint = provider_endpoint(settings)
@@ -121,13 +121,6 @@ def check_provider_availability(
                 endpoint=display_endpoint,
                 message=("OpenAI generation requires OPENAI_API_KEY or GRAPHRAG_LLM__API_KEY."),
             )
-        return ProviderStatus(
-            available=True,
-            provider=provider,
-            model=model,
-            endpoint=display_endpoint,
-            message="OpenAI credentials are configured; the API is called only on generation.",
-        )
 
     try:
         parsed = urlsplit(endpoint)
@@ -144,31 +137,130 @@ def check_provider_availability(
             endpoint=display_endpoint,
             message="The configured provider endpoint is not a valid URL.",
         )
-    if port is None:
-        port = 443 if parsed.scheme == "https" else 80
-    active_probe = probe or _tcp_probe
+    if probe is not None:
+        if port is None:
+            port = 443 if parsed.scheme == "https" else 80
+        try:
+            probe(host, port, timeout)
+        except OSError:
+            return ProviderStatus(
+                available=False,
+                provider=provider,
+                model=model,
+                endpoint=display_endpoint,
+                message=f"{provider.title()} is not reachable at {display_endpoint}.",
+            )
+        return ProviderStatus(
+            available=True,
+            provider=provider,
+            model=model,
+            endpoint=display_endpoint,
+            message=f"{provider.title()} endpoint is reachable at {display_endpoint}.",
+        )
+
+    headers: dict[str, str] = {}
+    if provider in {"openai", "tgi"} and settings.llm.api_key is not None:
+        headers["Authorization"] = f"Bearer {settings.llm.api_key.get_secret_value()}"
+    if provider == "ollama":
+        check_url = endpoint.rstrip("/") + "/api/tags"
+    elif provider == "openai":
+        base_url = endpoint.rstrip("/")
+        if not base_url.endswith("/v1"):
+            base_url += "/v1"
+        check_url = base_url + "/models"
+    else:
+        base_url = endpoint.rstrip("/")
+        if base_url.endswith("/v1"):
+            base_url = base_url[:-3]
+        check_url = base_url + "/health"
+
+    request = Request(check_url, headers=headers, method="GET")
     try:
-        active_probe(host, port, timeout)
-    except OSError:
+        with urlopen(request, timeout=timeout) as response:
+            response_body = response.read(1_000_000)
+    except HTTPError as exc:
+        return ProviderStatus(
+            available=False,
+            provider=provider,
+            model=model,
+            endpoint=display_endpoint,
+            message=f"{provider.title()} availability check returned HTTP {exc.code}.",
+        )
+    except (URLError, TimeoutError, OSError):
         return ProviderStatus(
             available=False,
             provider=provider,
             model=model,
             endpoint=display_endpoint,
             message=(
-                f"{provider.title()} is not reachable at {display_endpoint}. Start the provider, "
-                "or configure a different provider in .env."
+                f"{provider.title()} is unavailable at {display_endpoint}; "
+                "check the configured endpoint and credentials."
             ),
+        )
+
+    if provider == "ollama":
+        try:
+            payload = json.loads(response_body.decode("utf-8"))
+            installed_models = {
+                entry.get("name") or entry.get("model")
+                for entry in payload["models"]
+                if isinstance(entry, Mapping)
+            }
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+            return ProviderStatus(
+                available=False,
+                provider=provider,
+                model=model,
+                endpoint=display_endpoint,
+                message="Ollama returned an invalid model-list response.",
+            )
+        aliases = {model, f"{model}:latest"} if ":" not in model else {model}
+        if not aliases.intersection(installed_models):
+            return ProviderStatus(
+                available=False,
+                provider=provider,
+                model=model,
+                endpoint=display_endpoint,
+                message=f"Ollama is reachable, but configured model {model!r} is not installed.",
+            )
+        message = f"Ollama and model {model!r} are available at {display_endpoint}."
+    elif provider == "openai":
+        try:
+            payload = json.loads(response_body.decode("utf-8"))
+            available_models = {
+                entry.get("id") for entry in payload["data"] if isinstance(entry, Mapping)
+            }
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+            return ProviderStatus(
+                available=False,
+                provider=provider,
+                model=model,
+                endpoint=display_endpoint,
+                message="OpenAI returned an invalid model-list response.",
+            )
+        if model not in available_models:
+            return ProviderStatus(
+                available=False,
+                provider=provider,
+                model=model,
+                endpoint=display_endpoint,
+                message=f"Configured OpenAI model {model!r} is not available to this API key.",
+            )
+        message = (
+            f"OpenAI credentials and model {model!r} are available. The status check lists "
+            "models only and does not submit a billable generation request."
+        )
+    else:
+        message = (
+            f"TGI health check succeeded at {display_endpoint}; configured model "
+            "availability is verified during generation."
         )
     return ProviderStatus(
         available=True,
         provider=provider,
         model=model,
         endpoint=display_endpoint,
-        message=(
-            f"{provider.title()} is reachable at {display_endpoint}. Model availability for "
-            f"{model!r} is verified only when an answer is generated."
-        ),
+        message=message,
     )
 
 
@@ -200,6 +292,8 @@ class GenerationService:
         self,
         question: str,
         evidence: Sequence[RetrievedChunk],
+        *,
+        article_titles: Mapping[str, str] | None = None,
     ) -> GenerationOutcome:
         """Generate a grounded answer, or return an explicit failure state."""
         if not isinstance(question, str) or not question.strip():
@@ -230,7 +324,14 @@ class GenerationService:
             )
 
         try:
-            answer = self.generator.generate(question.strip(), evidence)
+            if article_titles:
+                answer = self.generator.generate(
+                    question.strip(),
+                    evidence,
+                    article_titles=article_titles,
+                )
+            else:
+                answer = self.generator.generate(question.strip(), evidence)
         except GenerationConfigurationError as exc:
             return GenerationOutcome(
                 answer=None,

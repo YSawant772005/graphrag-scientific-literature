@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.services.generation_service import GenerationOutcome
 from app.services.graph_service import GraphSubgraph
+from app.services.query_decomposition import QueryDecompositionResult
 from app.services.retrieval_service import RetrievalOptions, RetrievalOutcome
 from app.utils.formatting import build_citation_summary, deduplicate_display_chunks
 from app.utils.state import (
@@ -39,6 +40,29 @@ def test_citations_resolve_only_to_matching_retrieved_chunks() -> None:
     assert summary.verified[0].chunk == chunk
     assert summary.unverified_count == 2
     assert summary.verified[0].citation.article_id == "40000001"
+
+
+def test_citation_source_text_must_match_the_retrieved_passage() -> None:
+    chunk = make_chunk("40000001:semantic:0", article_id="40000001")
+    answer = GeneratedAnswer(
+        answer="Evidence-based response.",
+        sufficient_evidence=True,
+        citations=(
+            AnswerCitation(
+                article_id="40000001",
+                chunk_id=chunk.chunk_id,
+                article_title="A verified title",
+                source_text="A different passage.",
+            ),
+        ),
+        provider="ollama",
+        model="llama3.1",
+    )
+
+    summary = build_citation_summary(answer, [chunk])
+
+    assert summary.verified == ()
+    assert summary.unverified_count == 1
 
 
 def test_display_deduplication_preserves_first_retrieved_occurrence() -> None:
@@ -133,6 +157,45 @@ def test_search_history_is_capped_and_restores_results_without_retrieval() -> No
     assert state["retrieval_outcome"] is retrieval
     assert state["generation_outcome"] is generation
     assert state["question_text"] == "question 2"
+
+
+def test_decomposition_details_are_preserved_in_search_history() -> None:
+    chunk = make_chunk()
+    retrieval = RetrievalOutcome(
+        result=make_result([chunk]),
+        options=RetrievalOptions(),
+        elapsed_seconds=0.1,
+        duplicates_removed=0,
+    )
+    generation = GenerationOutcome(
+        answer=None,
+        provider_available=False,
+        message="provider unavailable",
+        provider="ollama",
+        model="llama3.1",
+    )
+    decomposition = QueryDecompositionResult(
+        original_question="Original question?",
+        used=True,
+        subquestions=("Focused question one?", "Focused question two?"),
+        message="Decomposition used.",
+    )
+    state: dict[str, object] = {}
+    ensure_session_state(state)
+
+    store_search_results(
+        state,
+        query=decomposition.original_question,
+        options=RetrievalOptions(),
+        retrieval=retrieval,
+        generation=generation,
+        decomposition=decomposition,
+    )
+    entry = state["search_history"][0]
+    restore_search_history(state, entry)
+
+    assert state["decomposition_result"] == decomposition
+    assert state["decompose_query"] is True
 
 
 def test_evidence_focus_accepts_only_currently_retrieved_chunks() -> None:

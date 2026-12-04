@@ -12,6 +12,7 @@ from typing import Any
 
 from app.services.generation_service import GenerationOutcome
 from app.services.graph_service import GraphSubgraph
+from app.services.query_decomposition import QueryDecompositionResult
 from app.services.retrieval_service import (
     RetrievalComparison,
     RetrievalOptions,
@@ -33,6 +34,7 @@ class SearchHistoryEntry:
     subgraph: GraphSubgraph | None
     graph_error: str | None
     comparison: RetrievalComparison | None
+    decomposition: QueryDecompositionResult | None = None
 
 
 STATE_DEFAULTS: dict[str, Any] = {
@@ -41,6 +43,7 @@ STATE_DEFAULTS: dict[str, Any] = {
     "retrieval_options": None,
     "retrieval_outcome": None,
     "retrieval_comparison": None,
+    "decomposition_result": None,
     "generation_outcome": None,
     "graph_subgraph": None,
     "graph_error": None,
@@ -52,6 +55,7 @@ STATE_DEFAULTS: dict[str, Any] = {
     "retrieval_mode": "vector",
     "top_k": DEFAULT_TOP_K,
     "compare_strategies": False,
+    "decompose_query": False,
 }
 
 
@@ -72,12 +76,14 @@ def store_search_results(
     subgraph: GraphSubgraph | None = None,
     graph_error: str | None = None,
     comparison: RetrievalComparison | None = None,
+    decomposition: QueryDecompositionResult | None = None,
 ) -> None:
     """Store one complete search result in session state."""
     state["last_query"] = query
     state["retrieval_options"] = options
     state["retrieval_outcome"] = retrieval
     state["retrieval_comparison"] = comparison
+    state["decomposition_result"] = decomposition
     state["generation_outcome"] = generation
     state["graph_subgraph"] = subgraph
     state["graph_error"] = graph_error
@@ -86,7 +92,13 @@ def store_search_results(
     state["graph_focus_chunk"] = "All retrieved chunks"
     state["graph_selected_node"] = None
     history = list(state.get("search_history", []))
-    key = (query.strip().casefold(), options.mode, options.top_k, comparison is not None)
+    key = (
+        query.strip().casefold(),
+        options.mode,
+        options.top_k,
+        comparison is not None,
+        decomposition is not None,
+    )
     history = [
         entry
         for entry in history
@@ -95,6 +107,7 @@ def store_search_results(
             entry.options.mode,
             entry.options.top_k,
             entry.comparison is not None,
+            entry.decomposition is not None,
         )
         != key
     ]
@@ -108,6 +121,7 @@ def store_search_results(
             subgraph=subgraph,
             graph_error=graph_error,
             comparison=comparison,
+            decomposition=decomposition,
         ),
     )
     state["search_history"] = history[:MAX_SEARCH_HISTORY]
@@ -124,8 +138,10 @@ def restore_search_history(
     state["retrieval_mode"] = entry.options.mode
     state["top_k"] = entry.options.top_k
     state["compare_strategies"] = entry.comparison is not None
+    state["decompose_query"] = entry.decomposition is not None
     state["retrieval_outcome"] = entry.retrieval
     state["retrieval_comparison"] = entry.comparison
+    state["decomposition_result"] = entry.decomposition
     state["generation_outcome"] = entry.generation
     state["graph_subgraph"] = entry.subgraph
     state["graph_error"] = entry.graph_error
@@ -144,9 +160,16 @@ def store_generation_outcome(
     query = state.get("last_query")
     options = state.get("retrieval_options")
     comparison = state.get("retrieval_comparison")
+    decomposition = state.get("decomposition_result")
     if not isinstance(query, str) or not isinstance(options, RetrievalOptions):
         return
-    key = (query.strip().casefold(), options.mode, options.top_k, comparison is not None)
+    key = (
+        query.strip().casefold(),
+        options.mode,
+        options.top_k,
+        comparison is not None,
+        decomposition is not None,
+    )
     history = list(state.get("search_history", []))
     for index, entry in enumerate(history):
         entry_key = (
@@ -154,6 +177,7 @@ def store_generation_outcome(
             entry.options.mode,
             entry.options.top_k,
             entry.comparison is not None,
+            entry.decomposition is not None,
         )
         if entry_key == key:
             history[index] = replace(entry, generation=generation)
@@ -187,6 +211,7 @@ def clear_results(state: MutableMapping[str, Any]) -> None:
     state["retrieval_options"] = None
     state["retrieval_outcome"] = None
     state["retrieval_comparison"] = None
+    state["decomposition_result"] = None
     state["generation_outcome"] = None
     state["graph_subgraph"] = None
     state["graph_error"] = None

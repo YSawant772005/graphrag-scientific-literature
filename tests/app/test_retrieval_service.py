@@ -10,6 +10,7 @@ from app.services.retrieval_service import (
     RetrievalOptions,
     RetrievalService,
     RetrievalServiceError,
+    merge_retrieval_outcomes,
 )
 from sci_graphrag.graph.neo4j import Neo4jConnectionError
 from sci_graphrag.retrieval import RetrievalError, RetrievalResult
@@ -91,6 +92,31 @@ def test_duplicate_chunks_are_removed_for_display() -> None:
 
     assert [chunk.chunk_id for chunk in outcome.chunks] == ["chunk-a", "chunk-b"]
     assert outcome.duplicates_removed == 3
+
+
+def test_query_results_merge_in_order_and_deduplicate_without_reranking() -> None:
+    first = make_chunk("chunk-a")
+    shared = make_chunk("chunk-b", article_id="40000002")
+    duplicate_shared = make_chunk("chunk-b", article_id="40000002", rerank=0.01)
+    last = make_chunk("chunk-c", article_id="40000003")
+    options = RetrievalOptions(mode="vector", top_k=3)
+    first_outcome = RetrievalService(FakeRetriever(result=make_result([first, shared]))).search(
+        "first subquestion", options
+    )
+    second_outcome = RetrievalService(
+        FakeRetriever(result=make_result([duplicate_shared, last]))
+    ).search("second subquestion", options)
+
+    merged = merge_retrieval_outcomes(
+        [first_outcome, second_outcome],
+        original_query="original scientific question",
+        options=options,
+    )
+
+    assert merged.result.query == "original scientific question"
+    assert [chunk.chunk_id for chunk in merged.chunks] == ["chunk-a", "chunk-b", "chunk-c"]
+    assert merged.chunks[1] is shared
+    assert merged.duplicates_removed == 1
 
 
 def test_empty_result_is_reported_without_error() -> None:

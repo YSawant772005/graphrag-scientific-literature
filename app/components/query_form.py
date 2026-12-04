@@ -26,6 +26,7 @@ class QuerySubmission:
     query: str
     generate_answer: bool
     compare_strategies: bool = False
+    decompose_query: bool = False
 
 
 def build_query_submission(
@@ -34,6 +35,7 @@ def build_query_submission(
     *,
     generate_answer: bool,
     compare_strategies: bool,
+    decompose_query: bool = False,
 ) -> QuerySubmission | None:
     """Normalize the form fields and choose an example only when input is blank."""
     active_query = query.strip()
@@ -45,6 +47,7 @@ def build_query_submission(
         query=active_query,
         generate_answer=generate_answer,
         compare_strategies=compare_strategies,
+        decompose_query=decompose_query,
     )
 
 
@@ -120,6 +123,16 @@ def render_query_form() -> QuerySubmission | None:
                 "the ranking formula or imply that graph expansion is better."
             ),
         )
+        decompose_query = st.checkbox(
+            "Decompose complex questions when useful (provider call)",
+            value=False,
+            key="decompose_query",
+            help=(
+                "The configured provider decides whether decomposition is needed. If the "
+                "provider is unavailable or the response is invalid, the original question "
+                "is still searched normally."
+            ),
+        )
         submitted = st.form_submit_button("Search literature", type="primary")
     if not submitted:
         return None
@@ -129,6 +142,7 @@ def render_query_form() -> QuerySubmission | None:
         example,
         generate_answer=generate_answer,
         compare_strategies=compare_strategies,
+        decompose_query=decompose_query,
     )
     if submission is None:
         st.session_state["question_text"] = ""

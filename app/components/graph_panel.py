@@ -1,0 +1,95 @@
+"""Interactive query-scoped knowledge-graph panel."""
+
+from __future__ import annotations
+
+import streamlit as st
+
+from app.services.graph_service import GraphSubgraph
+from app.services.retrieval_service import RetrievalOutcome
+from app.visualization.graph_view import RELATIONSHIPS, create_figure
+
+
+def render_graph_panel(
+    subgraph: GraphSubgraph | None,
+    graph_error: str | None,
+    retrieval: RetrievalOutcome | None,
+) -> None:
+    """Render the current result's persisted Article–Chunk–Entity subgraph."""
+    st.subheader("Knowledge graph")
+    if retrieval is None:
+        st.info(
+            "Run a search to load the Article–Chunk–Entity subgraph connected to the "
+            "retrieved evidence."
+        )
+        return
+    if graph_error:
+        st.warning(graph_error, icon="⚠️")
+        return
+    if subgraph is None or subgraph.is_empty:
+        st.info("No persisted relationships were found for this result set.")
+        return
+
+    counts = subgraph.counts_by_kind()
+    columns = st.columns(5)
+    columns[0].metric("Nodes", subgraph.node_count)
+    columns[1].metric("Edges", subgraph.edge_count)
+    columns[2].metric("Articles", counts["article"])
+    columns[3].metric("Chunks", counts["chunk"])
+    columns[4].metric("Entities", counts["entity"])
+
+    selected = st.multiselect(
+        "Visible relationships",
+        options=list(RELATIONSHIPS),
+        default=list(RELATIONSHIPS),
+        help=(
+            "HAS_CHUNK links Articles to their Chunks; MENTIONS links Chunks to extracted "
+            "Entities; SEMANTIC_SIMILAR links Chunks with persisted similarity edges."
+        ),
+    )
+    figure = create_figure(subgraph, visible_relationships=selected)
+    if figure is None:
+        st.info("No nodes are visible with the selected relationship filters.")
+        return
+    st.plotly_chart(figure, use_container_width=True)
+    st.caption(
+        "This view is query-scoped: only the current result's Articles, Chunks, Entities, "
+        "and persisted relationships are shown. It never loads the full graph."
+    )
+    if subgraph.truncated:
+        st.caption(
+            "The entity list reached the display cap. Narrow the question or reduce top-k "
+            "to inspect a smaller subgraph."
+        )
+
+    with st.expander("Inspect graph data"):
+        st.markdown("**Nodes**")
+        st.dataframe(
+            [
+                {
+                    "id": node.node_id,
+                    "kind": node.kind,
+                    "label": node.label,
+                    "detail": node.detail,
+                }
+                for node in subgraph.nodes
+            ],
+            hide_index=True,
+            use_container_width=True,
+        )
+        st.markdown("**Relationships**")
+        st.dataframe(
+            [
+                {
+                    "source": edge.source,
+                    "relationship": edge.relationship,
+                    "target": edge.target,
+                    "detail": edge.detail,
+                }
+                for edge in subgraph.edges
+            ],
+            hide_index=True,
+            use_container_width=True,
+        )
+
+
+__all__ = ["render_graph_panel"]

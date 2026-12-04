@@ -1,7 +1,7 @@
 # Architecture
 
-This document describes the GraphRAG scientific-literature system. Phases 0–4 are
-implemented; the Phase 5 user interface remains unimplemented.
+This document describes the GraphRAG scientific-literature system. Phases 0–4 and the
+Phase 5.1 interactive application foundation are implemented.
 
 ## System goal
 
@@ -23,7 +23,7 @@ flowchart LR
     D --> I[Phase 4: evaluation]
     H --> I
     H --> J[Phase 3: LLM generation]
-    J --> K[Phase 5: Streamlit demo]
+    J --> K[Phase 5.1: Streamlit application]
 ```
 
 ## Phase boundaries
@@ -35,7 +35,7 @@ flowchart LR
 | 2 | Phase 1 artifacts | Neo4j graph and vector indices | Docker + Neo4j |
 | 3 | Graph + question | Retrieved contexts and evidence-grounded answers | Neo4j + configured LLM provider |
 | 4 | Phase 1 artifacts + Phase 3 retrieval + PubMedQA references | Recall@5/10, MRR, ROUGE-L, BERTScore, reports, charts | Local metric models; optional Neo4j and LLM |
-| 5 | Evaluation results | Tuned prompts and demo UI | Streamlit browser |
+| 5.1 | Existing Phase 1–3 components | Interactive question, evidence, answer, and graph interface | Streamlit browser; Neo4j; optional configured LLM |
 
 ## Package design
 
@@ -60,7 +60,26 @@ src/sci_graphrag/
 └── logging.py            # idempotent package logger setup
 ```
 
-Phase 4 may add metric evaluation and Phase 5 may add a UI under the same package.
+The Streamlit application is a separate `app/` package. Its service layer adapts the
+existing `sci_graphrag` components and does not duplicate retrieval or generation logic.
+
+## Phase 5.1 application
+
+- `app/streamlit_app.py` composes the page and manages cached runtime/status checks.
+- `app/services/` adapts `GraphRAGRetriever`, `AnswerGenerator`, and read-only Neo4j
+  access. Vector-only retrieval is the UI default; graph-expanded ranking remains
+  experimental and does not change production ranking weights.
+- `app/components/` renders the question form, service status, answer/citations, retrieved
+  evidence, graph, and scope/limitations.
+- `app/visualization/` converts only the current result's bounded Neo4j subgraph into an
+  interactive Plotly view.
+- `app/utils/` contains display-safe formatting, config validation, and session-state
+  helpers. Citation IDs are resolved again against the retrieved chunks before display.
+- Query decomposition is an explicitly unavailable integration placeholder; no
+  decomposition algorithm is introduced in Phase 5.1.
+
+See [`phase5_application.md`](phase5_application.md) for installation, environment
+configuration, commands, and operational limits.
 
 ## Configuration model
 

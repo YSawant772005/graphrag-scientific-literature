@@ -34,7 +34,8 @@ comparison and the live Neo4j vector-only vs graph-expanded comparison have both
 executed on the local artifacts. Graph expansion reduced the target-Article proxy
 materially on this sample, so it is reported as a negative result rather than a tuning
 claim. Generation metrics have not been run because Ollama is not installed and no
-genuine generated answers exist. Phase 5 is not implemented.
+genuine generated answers exist. Phase 5.1 adds a Streamlit application foundation; it
+does not change production retrieval, graph data, or model artifacts.
 
 ## Scope and roadmap
 
@@ -67,8 +68,11 @@ genuine generated answers exist. Phase 5 is not implemented.
    - Fixed-token, sentence-boundary, and semantic chunking comparison where artifacts exist
    - Optional ROUGE-L and BERTScore generation evaluation when real answers are supplied
 
-6. **Phase 5 — Optimization and demo**
-   - Prompt/graph tuning and a Streamlit demo
+6. **Phase 5.1 — Interactive application foundation** *(implemented)*
+   - Streamlit question interface over the existing vector-only retrieval default
+   - Experimental graph-expanded retrieval, evidence inspection, citation validation,
+     and query-scoped knowledge graph visualisation
+   - Optional provider-backed generation with explicit unavailable states
 
 Each phase requires explicit approval before implementation begins.
 
@@ -86,8 +90,9 @@ graphrag-scientific-literature/
 ├── docs/
 │   ├── architecture.md
 │   ├── data_sources.md
-│   └── decisions.md
-├── frontend/         # reserved for Phase 5 UI
+│   ├── decisions.md
+│   └── phase5_application.md
+├── app/              # modular Streamlit application
 ├── notebooks/        # reserved for analysis notebooks
 ├── reports/
 │   ├── figures/
@@ -122,7 +127,8 @@ graphrag-scientific-literature/
 The Phase 4 evaluation runner compares vector-only and graph-expanded retrieval on a
 seeded PubMedQA sample, compares the three chunking strategies with exact vector search,
 and optionally scores ROUGE-L and BERTScore when generated answers are supplied. The
-Phase 5 UI remains out of scope.
+interactive Phase 5.1 application reuses the existing pipeline and is documented in
+[`docs/phase5_application.md`](docs/phase5_application.md).
 
 ## Local setup
 
@@ -183,6 +189,19 @@ precomputed answers. Generation metrics are only produced when actual answers ex
 answers are fabricated. See [`docs/phase4_evaluation.md`](docs/phase4_evaluation.md) for
 the dataset rules, metric formulas, current results, and limitations.
 
+Run the Streamlit application after the Phase 1 artifacts and Phase 2 Neo4j graph are
+available:
+
+```powershell
+python -m pip install -e ".[phase5]"
+streamlit run app/streamlit_app.py
+```
+
+Vector-only retrieval is selected by default. Graph-expanded retrieval is marked
+experimental; answer generation uses only the configured provider and never falls back
+to a mock answer. See [`docs/phase5_application.md`](docs/phase5_application.md) for
+configuration, startup, data flow, and troubleshooting.
+
 Run checks:
 
 ```powershell
@@ -238,6 +257,7 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 - `docs/phase2_knowledge_graph.md` — graph schema, setup, ingestion, entities, vector index, and inspection queries
 - `docs/phase3_retrieval.md` — retrieval, graph expansion, ranking, generation, and comparison runner
 - `docs/phase4_evaluation.md` — evaluation dataset, metrics, results, reproducibility, and limitations
+- `docs/phase5_application.md` — Streamlit architecture, setup, operation, and limitations
 - `docs/decisions.md` — architecture decision records and version verification notes
 
 ## Git discipline

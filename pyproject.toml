@@ -48,8 +48,8 @@ phase4 = [
 ]
 phase5 = [
     "streamlit>=1.30,<2",
-    "pyvis>=0.3,<1",
     "networkx>=3,<4",
+    "plotly>=5.20,<7",
 ]
 all = [
     "datasets>=3,<5",
@@ -66,7 +66,6 @@ all = [
     "rouge-score>=0.1,<1",
     "bert-score>=0.3,<1",
     "streamlit>=1.30,<2",
-    "pyvis>=0.3,<1",
     "networkx>=3,<4",
 ]
 
@@ -75,6 +74,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra"
 markers = [
     "integration: requires external infrastructure such as a running Neo4j instance",
@@ -87,3 +87,8 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# The Streamlit entry point inserts the repository root on sys.path before importing
+# the app package so that `streamlit run app/streamlit_app.py` works from the repo root.
+"app/streamlit_app.py" = ["E402"]

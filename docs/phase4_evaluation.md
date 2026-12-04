@@ -220,10 +220,25 @@ under `reports/figures/`. All are Git-ignored.
 
 ## Current experimental results
 
-These are **actual retrieval results** from the local Phase 1 artifacts, not fixture
-values. They were produced with 200 deterministically sampled questions (seed 42) and
-`top_k = 10`, using exact in-memory vector search. Neo4j was not running during this run,
-so graph-expanded retrieval was not measured.
+All values below are **actual local results**, not fixture values. Both runs use the same
+200 deterministically sampled questions (seed 42), the same relevance definition, and
+`top_k = 10`.
+
+Two runs are preserved:
+
+| Run | Date | Neo4j | Default report |
+| --- | --- | --- | --- |
+| A — offline chunking only | 2026-12-04 | unavailable | `reports/tables/phase4_retrieval_evaluation_offline_2026-12-04.json` |
+| B — offline + live Neo4j | 2026-12-04 | available | `reports/tables/phase4_retrieval_evaluation.json` |
+
+Run A is also preserved in
+`reports/tables/phase4_per_question_offline_2026-12-04.jsonl` and
+`data/manifests/phase4_evaluation_manifest_offline_2026-12-04.json`. The default report was
+not overwritten without keeping these copies.
+
+### Offline chunking comparison (Run A, preserved)
+
+Exact in-memory cosine search over the stored Phase 1 embeddings:
 
 | Chunking strategy | Recall@5 | Recall@10 | MRR |
 | --- | ---: | ---: | ---: |
@@ -242,14 +257,56 @@ Interpretation limits:
 - These numbers do not measure answer correctness, clinical validity, or graph-expansion
   benefit.
 
+### Live Neo4j retrieval (Run B)
+
+The existing `neo4j:2026.10.2` compose service was started from its existing data volume.
+The graph was not rebuilt or reset. Verified counts matched the Phase 2 manifest:
+4,990 Articles, 33,683 Chunks, 78,184 Entities, 33,683 `HAS_CHUNK`, 344,683 `MENTIONS`,
+9,589 `SEMANTIC_SIMILAR`, and vector index `chunk_embedding` state `ONLINE`
+(384 dimensions, cosine).
+
+| Configuration | Recall@5 | Recall@10 | MRR | Hits@5 | Hits@10 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Neo4j vector-only (semantic) | 0.990 | 0.990 | 0.964 | 198 | 198 |
+| Neo4j graph-expanded (semantic) | 0.740 | 0.915 | 0.459 | 148 | 183 |
+
+The Neo4j vector-only result is slightly below the exact in-memory semantic result
+(0.990 vs 0.995 Recall@5/10), consistent with the vector index being approximate. The
+graph-expanded result is materially worse on every cut-off and on MRR.
+
+### Graph-expansion analysis (Run B)
+
+Per-question comparison of the two Neo4j modes:
+
+| Outcome | Questions |
+| --- | ---: |
+| Target rank improved | 2 |
+| Target rank degraded | 144 |
+| Target rank unchanged | 52 |
+| Target missing from both modes | 2 |
+| Target dropped out of the top 10 after expansion | 15 |
+
+- Graph expansion added a mean of **7.75** non-seed Chunks to each top-10 list; every one
+  of the 200 questions received at least one graph addition.
+- The target Article was rank 1 for 189/200 vector-only queries but for only 53/200
+  graph-expanded queries.
+- The equal-weight reranker gives graph additions a distance bonus and a shared-Entity
+  bonus. Because Entity types are generic (`ENTITY`) and many Entities are common
+  scientific terms, shared-Entity additions frequently displace the correct vector seed.
+- This corroborates the earlier concern that generic shared entities can harm reranking.
+  No retrieval weights, thresholds, or algorithms were changed during this experiment.
+- These numbers are a target-Article proxy; they do not by themselves prove that
+  graph-expanded evidence is less useful for answering. They do show that the current
+  reranker is not competitive with vector-only retrieval on this sample.
+
 ### Not measured
 
-- **Graph-expanded retrieval:** Neo4j/Docker was unavailable
-  (`Could not connect to Neo4j; check the configured endpoint, credentials, and server
-  availability.`). The report records `neo4j.available: false`.
-- **ROUGE-L and BERTScore:** no live generated answers were available. The generation
-  section records `evaluated: false`; no generation chart is produced.
-- **Live Ollama validation:** still pending from Phase 3.
+- **ROUGE-L and BERTScore:** no genuine generated answers exist because Ollama is not
+  installed on this machine. The generation section records `evaluated: false` and no
+  generation chart is produced. No answers were fabricated.
+- **Live Ollama smoke test:** blocked by the missing Ollama installation. The
+  empty-evidence abstention path and the provider connection-error path were validated
+  without a live model.
 
 Fixture-based unit tests exercise the ROUGE-L and BERTScore pipeline with controlled
 answers and an injected BERTScore scorer. Those values are tests, not experimental
@@ -260,9 +317,10 @@ results, and are not reported as model quality.
 The runner writes:
 
 - `reports/figures/phase4_retrieval_metrics.png` — Recall@5, Recall@10, and MRR for every
-  available retrieval configuration.
+  available retrieval configuration. In Run B this contains the three exact offline
+  strategies plus Neo4j vector-only and graph-expanded semantic retrieval.
 - `reports/figures/phase4_chunking_comparison.png` — the three offline chunking
-  strategies.
+  strategies only, so the chunking comparison is not mixed with the Neo4j backends.
 - `reports/figures/phase4_generation_metrics.png` — only when actual generated answers
   were scored. The chart is suppressed when generation data is unavailable.
 

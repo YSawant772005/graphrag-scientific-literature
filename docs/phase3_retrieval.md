@@ -287,3 +287,45 @@ python scripts/run_phase3_evaluation.py `
 This compares generated answers; it does not establish clinical correctness by itself.
 Review each answer against its cited retrieved text. PubMedQA reference answers and
 labels remain evaluation-only and are not passed into retrieval or generation.
+
+## Phase 4.1 live validation status (2026-12-04)
+
+**Neo4j retrieval: validated live.** The existing `neo4j:2026.10.2` compose service was
+started from its existing data volume without rebuilding or resetting it. Verified counts
+matched the Phase 2 manifest (4,990 Articles, 33,683 Chunks, 78,184 Entities, 344,683
+`MENTIONS`) and vector index `chunk_embedding` was `ONLINE`. Both opt-in live tests passed:
+
+```powershell
+$env:RUN_NEO4J_INTEGRATION_TESTS = "1"
+$env:NEO4J_PASSWORD = "<from local .env>"
+pytest -q tests/integration/test_neo4j_external.py tests/integration/test_phase3_retrieval.py
+```
+
+The 200-question Phase 4 run then compared Neo4j vector-only and graph-expanded semantic
+retrieval. Graph expansion reduced the target-Article proxy sharply (MRR 0.964 → 0.459;
+Recall@10 0.990 → 0.915). This is consistent with the warning above about generic shared
+Entities. It is a retrieval proxy, not a clinical judgment. Full tables and per-question
+counts are in `docs/phase4_evaluation.md`; no ranking weights or algorithms were changed.
+
+**Ollama generation: not validated live.** Ollama is not installed on this machine
+(`ollama` is not on `PATH`; `http://localhost:11434` is unreachable). The configured
+provider was left unchanged at `ollama` / `llama3.1` /
+`http://localhost:11434`; no silent provider switch was made. To complete live generation,
+install Ollama from [ollama.com/download](https://ollama.com/download), then run:
+
+```powershell
+ollama serve
+ollama pull llama3.1
+ollama list
+ollama show llama3.1
+```
+
+After the API responds, run the three-question smoke test and citation checks in the
+previous section, then the seeded 10-question comparison. Until then, generation metrics
+remain unevaluated and no generated answers are reported.
+
+**Generation paths validated without a model.** Empty-evidence abstention returned
+`sufficient_evidence=False` with no citations. A request to a closed local port raised
+`GenerationError` rather than returning success-shaped output. Provider HTTP-error and
+timeout behavior remains covered by the deterministic unit tests. ROUGE-L and BERTScore
+remain unmeasured because no genuine answers exist.

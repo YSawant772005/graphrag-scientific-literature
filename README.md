@@ -29,10 +29,12 @@ retrieval path is covered by an opt-in, read-only Neo4j integration test. Runnin
 generation still requires an available provider configured in `.env`; provider credentials
 and evaluation answers are never embedded in the graph or sent as retrieval context.
 
-Phase 4 adds a reproducible evaluation framework. The 200-question offline retrieval
-comparison has been executed on the local artifacts; graph-expanded retrieval was not
-measured because Neo4j was unavailable, and generation metrics have not been run because
-no live generated answers exist yet. Phase 5 is not implemented.
+Phase 4 adds a reproducible evaluation framework. The 200-question offline chunking
+comparison and the live Neo4j vector-only vs graph-expanded comparison have both been
+executed on the local artifacts. Graph expansion reduced the target-Article proxy
+materially on this sample, so it is reported as a negative result rather than a tuning
+claim. Generation metrics have not been run because Ollama is not installed and no
+genuine generated answers exist. Phase 5 is not implemented.
 
 ## Scope and roadmap
 
@@ -59,7 +61,7 @@ no live generated answers exist yet. Phase 5 is not implemented.
    - Configurable OpenAI/Ollama/TGI-compatible answer generation
    - Seeded PubMedQA retrieval comparison; generation requires a running configured provider
 
-5. **Phase 4 — Evaluation** *(implemented; retrieval executed offline)*
+5. **Phase 4 — Evaluation** *(implemented; offline and live Neo4j retrieval executed)*
    - Deterministic 200-question PubMedQA sample with recorded exclusions and leakage guards
    - Recall@5, Recall@10, and MRR for vector-only and graph-expanded retrieval
    - Fixed-token, sentence-boundary, and semantic chunking comparison where artifacts exist

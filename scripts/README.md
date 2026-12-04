@@ -40,7 +40,10 @@ python scripts/run_phase4_evaluation.py `
 
 `--mode offline` runs exact in-memory vector retrieval for fixed, sentence, and semantic
 chunking without Neo4j or an LLM. `--mode all` also attempts semantic vector and
-graph-expanded retrieval against Neo4j and records unavailability. Add `--generate` for
-live answers or `--predictions <path>` to score precomputed answers with ROUGE-L and
-BERTScore. The runner writes Git-ignored reports, per-question results, and charts; see
+graph-expanded retrieval against Neo4j and records unavailability. The live Neo4j path has
+been executed against the existing graph; graph expansion lowered the target-Article
+proxy on the 200-question sample. Add `--generate` for live answers or
+`--predictions <path>` to score precomputed answers with ROUGE-L and BERTScore. Live
+generation still requires an installed Ollama instance and the configured `llama3.1`
+model. The runner writes Git-ignored reports, per-question results, and charts; see
 `docs/phase4_evaluation.md`.

@@ -144,6 +144,10 @@ All strategies preserve paper, chunk, token-position, and sentence-position prov
 - The Neo4j evaluator reuses the Phase 3 retriever for semantic vector-only and
   graph-expanded results. Graph expansion is only available for semantic chunks because
   that is what the Phase 2 graph contains.
+- On the 2026-12-04 live 200-question run, Neo4j vector-only reached Recall@10 0.990 and
+  MRR 0.964, while graph-expanded reached Recall@10 0.915 and MRR 0.459. Graph expansion
+  added a mean 7.75 chunks to each top-10 and degraded the target rank for 144 questions.
+  The result is reported as-is; ranking weights and algorithms were not changed.
 - Generation metrics are ROUGE-L and BERTScore against PubMedQA `long_answer`. They are
   optional, score only real generated answers, and record missing answers instead of
   fabricating them.

@@ -85,6 +85,18 @@ class RetrievalOutcome:
         return not self.chunks
 
 
+@dataclass(frozen=True)
+class RetrievalComparison:
+    """Independent production-pipeline outcomes for both supported strategies."""
+
+    vector_only: RetrievalOutcome
+    graph_expanded: RetrievalOutcome
+
+    def selected(self, mode: RetrievalMode) -> RetrievalOutcome:
+        """Return the outcome selected for answer generation and graph context."""
+        return self.vector_only if mode == "vector" else self.graph_expanded
+
+
 class RetrieverProtocol(Protocol):
     """The subset of the production retriever used by the application."""
 
@@ -175,10 +187,18 @@ class RetrievalService:
             duplicates_removed=removed,
         )
 
+    def compare(self, query: str, *, top_k: int = DEFAULT_TOP_K) -> RetrievalComparison:
+        """Run both existing strategies independently without changing their ranking."""
+        return RetrievalComparison(
+            vector_only=self.search(query, RetrievalOptions(mode="vector", top_k=top_k)),
+            graph_expanded=self.search(query, RetrievalOptions(mode="graph", top_k=top_k)),
+        )
+
 
 __all__ = [
     "MODE_LABELS",
     "RetrievalMode",
+    "RetrievalComparison",
     "RetrievalOptions",
     "RetrievalOutcome",
     "RetrievalService",

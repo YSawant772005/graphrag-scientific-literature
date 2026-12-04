@@ -39,3 +39,20 @@ def test_graph_view_handles_empty_and_filtered_subgraphs() -> None:
     figure = create_figure(isolated, visible_relationships=[])
     assert figure is not None
     assert len(figure.data) == 1
+
+
+def test_focused_chunk_highlights_its_neighbors() -> None:
+    subgraph = GraphSubgraph(
+        nodes=(
+            GraphNode("chunk:1", "chunk", "Chunk 1"),
+            GraphNode("entity:ENTITY:A", "entity", "A"),
+            GraphNode("chunk:2", "chunk", "Chunk 2"),
+        ),
+        edges=(GraphEdge("chunk:1", "entity:ENTITY:A", "MENTIONS"),),
+    )
+
+    figure = create_figure(subgraph, focused_node_id="chunk:1")
+
+    assert figure is not None
+    chunk_trace = next(trace for trace in figure.data if trace.name == "Chunk")
+    assert list(chunk_trace.marker.opacity) == [1.0, 0.22]

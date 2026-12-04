@@ -10,6 +10,8 @@ from app.utils.state import (
     clear_results,
     ensure_session_state,
     has_results,
+    restore_search_history,
+    set_evidence_focus,
     store_search_error,
     store_search_results,
 )
@@ -93,3 +95,56 @@ def test_stored_search_results_and_error_clear_stale_evidence() -> None:
 
     clear_results(state)
     assert state["search_error"] is None
+
+
+def test_search_history_is_capped_and_restores_results_without_retrieval() -> None:
+    chunk = make_chunk()
+    retrieval = RetrievalOutcome(
+        result=make_result([chunk]),
+        options=RetrievalOptions(),
+        elapsed_seconds=0.1,
+        duplicates_removed=0,
+    )
+    generation = GenerationOutcome(
+        answer=None,
+        provider_available=False,
+        message="provider unavailable",
+        provider="ollama",
+        model="llama3.1",
+    )
+    state: dict[str, object] = {}
+    ensure_session_state(state)
+
+    for index in range(12):
+        store_search_results(
+            state,
+            query=f"question {index}",
+            options=RetrievalOptions(),
+            retrieval=retrieval,
+            generation=generation,
+        )
+
+    history = state["search_history"]
+    assert len(history) == 10
+    entry = history[-1]
+    restore_search_history(state, entry)
+
+    assert state["last_query"] == "question 2"
+    assert state["retrieval_outcome"] is retrieval
+    assert state["generation_outcome"] is generation
+    assert state["question_text"] == "question 2"
+
+
+def test_evidence_focus_accepts_only_currently_retrieved_chunks() -> None:
+    chunk = make_chunk()
+    retrieval = RetrievalOutcome(
+        result=make_result([chunk]),
+        options=RetrievalOptions(),
+        elapsed_seconds=0.1,
+        duplicates_removed=0,
+    )
+    state: dict[str, object] = {"retrieval_outcome": retrieval}
+
+    assert set_evidence_focus(state, chunk.chunk_id) is True
+    assert state["evidence_focus_chunk_id"] == chunk.chunk_id
+    assert set_evidence_focus(state, "not-retrieved") is False

@@ -34,8 +34,10 @@ comparison and the live Neo4j vector-only vs graph-expanded comparison have both
 executed on the local artifacts. Graph expansion reduced the target-Article proxy
 materially on this sample, so it is reported as a negative result rather than a tuning
 claim. Generation metrics have not been run because Ollama is not installed and no
-genuine generated answers exist. Phase 5.1 adds a Streamlit application foundation; it
-does not change production retrieval, graph data, or model artifacts.
+genuine generated answers exist. Phase 5.1 added a Streamlit application foundation.
+Phase 5.2 adds evidence navigation, bounded graph inspection, session-only search history,
+and optional strategy comparison; neither phase changes production retrieval, graph data,
+or model artifacts.
 
 ## Scope and roadmap
 
@@ -73,6 +75,11 @@ does not change production retrieval, graph data, or model artifacts.
    - Experimental graph-expanded retrieval, evidence inspection, citation validation,
      and query-scoped knowledge graph visualisation
    - Optional provider-backed generation with explicit unavailable states
+7. **Phase 5.2 — Interactive evidence exploration** *(implemented)*
+   - Verified citations navigate to the corresponding retrieved passage
+   - Bounded graph focus and node inspection, plus session-only search history
+   - Optional strategy comparison using separate existing retrieval passes; no ranking or
+     data changes
 
 Each phase requires explicit approval before implementation begins.
 
@@ -127,7 +134,7 @@ graphrag-scientific-literature/
 The Phase 4 evaluation runner compares vector-only and graph-expanded retrieval on a
 seeded PubMedQA sample, compares the three chunking strategies with exact vector search,
 and optionally scores ROUGE-L and BERTScore when generated answers are supplied. The
-interactive Phase 5.1 application reuses the existing pipeline and is documented in
+interactive Phase 5.2 application reuses the existing pipeline and is documented in
 [`docs/phase5_application.md`](docs/phase5_application.md).
 
 ## Local setup
@@ -193,14 +200,16 @@ Run the Streamlit application after the Phase 1 artifacts and Phase 2 Neo4j grap
 available:
 
 ```powershell
-python -m pip install -e ".[phase5]"
+python -m pip install -e ".[phase1,phase2,phase3,phase5]"
 streamlit run app/streamlit_app.py
 ```
 
 Vector-only retrieval is selected by default. Graph-expanded retrieval is marked
-experimental; answer generation uses only the configured provider and never falls back
-to a mock answer. See [`docs/phase5_application.md`](docs/phase5_application.md) for
-configuration, startup, data flow, and troubleshooting.
+experimental; optional comparison runs both retrieval strategies independently and
+generates the answer from only the selected strategy. Search history remains in the
+current Streamlit session. Answer generation uses only the configured provider and never
+falls back to a mock answer. See [`docs/phase5_application.md`](docs/phase5_application.md)
+for configuration, startup, data flow, and troubleshooting.
 
 Run checks:
 

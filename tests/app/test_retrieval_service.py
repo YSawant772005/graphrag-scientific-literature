@@ -62,6 +62,22 @@ def test_graph_mode_enables_expansion() -> None:
     assert retriever.calls[0]["top_k"] == 3
 
 
+def test_comparison_runs_both_existing_strategies_independently() -> None:
+    chunk = make_chunk()
+    retriever = FakeRetriever(result=make_result([chunk]))
+
+    comparison = RetrievalService(retriever).compare("question", top_k=7)
+
+    assert retriever.calls == [
+        {"query": "question", "top_k": 7, "expand_graph": False},
+        {"query": "question", "top_k": 7, "expand_graph": True},
+    ]
+    assert comparison.vector_only.options.mode == "vector"
+    assert comparison.graph_expanded.options.mode == "graph"
+    assert comparison.selected("vector") is comparison.vector_only
+    assert comparison.selected("graph") is comparison.graph_expanded
+
+
 def test_duplicate_chunks_are_removed_for_display() -> None:
     first = make_chunk("chunk-a")
     duplicate = make_chunk("chunk-a", rerank=0.1)

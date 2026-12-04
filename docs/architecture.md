@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes the GraphRAG scientific-literature system. Phases 0–4 and the
-Phase 5.1 interactive application foundation are implemented.
+Phase 5.2 interactive evidence-exploration application are implemented.
 
 ## System goal
 
@@ -23,7 +23,7 @@ flowchart LR
     D --> I[Phase 4: evaluation]
     H --> I
     H --> J[Phase 3: LLM generation]
-    J --> K[Phase 5.1: Streamlit application]
+    J --> K[Phase 5: Streamlit application]
 ```
 
 ## Phase boundaries
@@ -36,6 +36,7 @@ flowchart LR
 | 3 | Graph + question | Retrieved contexts and evidence-grounded answers | Neo4j + configured LLM provider |
 | 4 | Phase 1 artifacts + Phase 3 retrieval + PubMedQA references | Recall@5/10, MRR, ROUGE-L, BERTScore, reports, charts | Local metric models; optional Neo4j and LLM |
 | 5.1 | Existing Phase 1–3 components | Interactive question, evidence, answer, and graph interface | Streamlit browser; Neo4j; optional configured LLM |
+| 5.2 | Phase 5.1 result state and bounded subgraphs | Citation navigation, graph focus/inspection, session history, optional strategy comparison | Streamlit session; Neo4j; optional configured LLM |
 
 ## Package design
 
@@ -63,20 +64,25 @@ src/sci_graphrag/
 The Streamlit application is a separate `app/` package. Its service layer adapts the
 existing `sci_graphrag` components and does not duplicate retrieval or generation logic.
 
-## Phase 5.1 application
+## Phase 5 application
 
 - `app/streamlit_app.py` composes the page and manages cached runtime/status checks.
 - `app/services/` adapts `GraphRAGRetriever`, `AnswerGenerator`, and read-only Neo4j
   access. Vector-only retrieval is the UI default; graph-expanded ranking remains
-  experimental and does not change production ranking weights.
+  experimental and does not change production ranking weights. Optional comparison
+  executes the vector-only and graph-expanded pipelines independently and generates an
+  answer only from the selected strategy.
 - `app/components/` renders the question form, service status, answer/citations, retrieved
-  evidence, graph, and scope/limitations.
+  evidence, graph, session-only search history, and scope/limitations. Verified citation
+  controls focus the corresponding retrieved passage.
 - `app/visualization/` converts only the current result's bounded Neo4j subgraph into an
-  interactive Plotly view.
+  interactive Plotly view with chunk focus and node inspection.
 - `app/utils/` contains display-safe formatting, config validation, and session-state
   helpers. Citation IDs are resolved again against the retrieved chunks before display.
+  Search history is capped at ten entries and is not persisted outside Streamlit session
+  state.
 - Query decomposition is an explicitly unavailable integration placeholder; no
-  decomposition algorithm is introduced in Phase 5.1.
+  decomposition algorithm is introduced.
 
 See [`phase5_application.md`](phase5_application.md) for installation, environment
 configuration, commands, and operational limits.

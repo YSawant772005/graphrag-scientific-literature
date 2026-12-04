@@ -25,6 +25,7 @@ from app.components.answer_panel import render_answer
 from app.components.evidence_panel import render_evidence
 from app.components.graph_panel import render_graph_panel
 from app.components.header import render_header
+from app.components.history_panel import render_search_history
 from app.components.query_form import (
     QuerySubmission,
     render_query_form,
@@ -41,6 +42,7 @@ from app.services.generation_service import (
 )
 from app.services.graph_service import GraphService, GraphServiceError
 from app.services.retrieval_service import (
+    RetrievalComparison,
     RetrievalOptions,
     RetrievalOutcome,
     RetrievalService,
@@ -50,6 +52,7 @@ from app.services.runtime import AppRuntime, Neo4jStatus, create_runtime, probe_
 from app.utils.config import AppConfigurationError, load_settings, safe_endpoint
 from app.utils.state import (
     ensure_session_state,
+    store_generation_outcome,
     store_search_error,
     store_search_results,
 )
@@ -176,7 +179,13 @@ def _run_search(
 ) -> None:
     try:
         runtime = _cached_runtime()
-        retrieval = RetrievalService(runtime.retriever).search(submission.query, options)
+        retrieval_service = RetrievalService(runtime.retriever)
+        comparison: RetrievalComparison | None = None
+        if submission.compare_strategies:
+            comparison = retrieval_service.compare(submission.query, top_k=options.top_k)
+            retrieval = comparison.selected(options.mode)
+        else:
+            retrieval = retrieval_service.search(submission.query, options)
     except RetrievalServiceError as exc:
         if isinstance(exc.__cause__, Neo4jConnectionError):
             cached_runtime = _cached_runtime()
@@ -207,7 +216,17 @@ def _run_search(
     try:
         with st.spinner("Loading the query-scoped knowledge graph…"):
             subgraph = GraphService(runtime.connection).fetch_subgraph(
-                [chunk.chunk_id for chunk in retrieval.chunks],
+                list(
+                    dict.fromkeys(
+                        chunk.chunk_id
+                        for outcome in (
+                            (comparison.vector_only, comparison.graph_expanded)
+                            if comparison is not None
+                            else (retrieval,)
+                        )
+                        for chunk in outcome.chunks
+                    )
+                ),
                 max_entities=60,
             )
     except GraphServiceError as exc:
@@ -230,6 +249,7 @@ def _run_search(
         generation=generation,
         subgraph=subgraph,
         graph_error=graph_error,
+        comparison=comparison,
     )
 
 
@@ -252,6 +272,7 @@ def main() -> None:
     ensure_session_state(st.session_state)
 
     render_header(settings.app.name)
+    render_search_history(st.session_state)
 
     with st.sidebar:
         options = render_retrieval_configuration()
@@ -273,19 +294,22 @@ def main() -> None:
     if st.session_state.get("search_error"):
         st.error(st.session_state["search_error"])
 
-    retry_generation = render_answer(generation, retrieval)
+    subgraph = st.session_state.get("graph_subgraph")
+    retry_generation = render_answer(generation, retrieval, subgraph)
     if retry_generation and retrieval is not None:
         with st.spinner("Generating an evidence-grounded answer…"):
-            st.session_state["generation_outcome"] = _generate_answer(
+            generation = _generate_answer(
                 settings,
                 st.session_state.get("last_query") or st.session_state.get("question_text", ""),
                 retrieval,
             )
+            store_generation_outcome(st.session_state, generation)
         st.rerun()
 
-    render_evidence(retrieval)
+    comparison = st.session_state.get("retrieval_comparison")
+    render_evidence(retrieval, comparison, subgraph)
     render_graph_panel(
-        st.session_state.get("graph_subgraph"),
+        subgraph,
         st.session_state.get("graph_error"),
         retrieval,
     )

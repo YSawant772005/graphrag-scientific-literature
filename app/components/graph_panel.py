@@ -37,6 +37,27 @@ def render_graph_panel(
     columns[3].metric("Chunks", counts["chunk"])
     columns[4].metric("Entities", counts["entity"])
 
+    chunk_node_ids = [node.node_id for node in subgraph.nodes if node.kind == "chunk"]
+    focused_node_id = st.selectbox(
+        "Focus a chunk",
+        options=["All retrieved chunks", *chunk_node_ids],
+        key="graph_focus_chunk",
+        help="Highlight the selected Chunk and its directly connected nodes.",
+    )
+    focused_node_id = None if focused_node_id == "All retrieved chunks" else focused_node_id
+
+    nodes_by_id = {node.node_id: node for node in subgraph.nodes}
+    selected_node_id = st.selectbox(
+        "Inspect a node",
+        options=[None, *nodes_by_id],
+        format_func=lambda node_id: (
+            "Choose a node"
+            if node_id is None
+            else f"{nodes_by_id[node_id].kind}: {nodes_by_id[node_id].label}"
+        ),
+        key="graph_selected_node",
+    )
+
     selected = st.multiselect(
         "Visible relationships",
         options=list(RELATIONSHIPS),
@@ -46,7 +67,11 @@ def render_graph_panel(
             "Entities; SEMANTIC_SIMILAR links Chunks with persisted similarity edges."
         ),
     )
-    figure = create_figure(subgraph, visible_relationships=selected)
+    figure = create_figure(
+        subgraph,
+        visible_relationships=selected,
+        focused_node_id=focused_node_id,
+    )
     if figure is None:
         st.info("No nodes are visible with the selected relationship filters.")
         return
@@ -55,6 +80,13 @@ def render_graph_panel(
         "This view is query-scoped: only the current result's Articles, Chunks, Entities, "
         "and persisted relationships are shown. It never loads the full graph."
     )
+    if selected_node_id is not None:
+        selected_node = nodes_by_id[selected_node_id]
+        st.markdown("**Selected node details**")
+        st.text(f"{selected_node.kind.title()} · {selected_node.label}")
+        st.code(selected_node.node_id, language=None)
+        if selected_node.detail:
+            st.text(selected_node.detail)
     if subgraph.truncated:
         st.caption(
             "The entity list reached the display cap. Narrow the question or reduce top-k "

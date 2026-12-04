@@ -1,12 +1,14 @@
-# Phase 5.1 — Interactive application foundation
+# Phase 5.2 — Interactive evidence exploration
 
 The application provides a browser interface for asking scientific questions, inspecting
-retrieved PubMed evidence, optionally generating a grounded answer, and exploring the
-persisted knowledge-graph relationships connected to that evidence.
+and navigating retrieved PubMed evidence, optionally generating a grounded answer, and
+exploring the persisted knowledge-graph relationships connected to that evidence. Recent
+searches can be restored within the current Streamlit session, and users may optionally
+compare both existing retrieval strategies.
 
 It is a thin application layer over the existing `sci_graphrag` package. It does not
 reimplement the embedding model, vector query, graph expansion, ranking formula, answer
-generation, or graph schema. Phase 5.1 does not rebuild Neo4j, regenerate embeddings, or
+generation, or graph schema. Phase 5 does not rebuild Neo4j, regenerate embeddings, or
 modify Phase 1/2 data.
 
 ## Architecture
@@ -41,11 +43,11 @@ GraphRAGRetriever   AnswerGenerator         Neo4jConnection.read_session
 
 ## Installation and startup
 
-Use the repository's Python 3.11 environment. Install Phase 5 UI dependencies in addition
-to the existing project package:
+Use the repository's Python 3.11 environment. Install the retrieval, graph, generation,
+and Streamlit dependencies:
 
 ```powershell
-python -m pip install -e ".[phase5]"
+python -m pip install -e ".[phase1,phase2,phase3,phase5]"
 streamlit run app/streamlit_app.py
 ```
 
@@ -77,10 +79,22 @@ graph-expanded strategy is explicitly marked experimental: Phase 4.2 found lower
 quality than vector-only on its evaluation sample. It invokes the existing graph
 expansion behavior and does not alter ranking weights.
 
+The optional comparison checkbox runs vector-only and graph-expanded retrieval in two
+independent passes, then shows the evidence in separate tabs. This adds retrieval work
+and does not combine the result lists or imply graph expansion is better. The sidebar
+selection determines which outcome is used for answer generation and the graph view.
+
 Each retrieved chunk is shown with its actual Article ID, Chunk ID, evidence passage,
 source method, rank, cosine and rerank scores, and any graph provenance. Articles group
-their retrieved chunks to keep the result list inspectable. Duplicate chunk IDs are
-removed for display. Empty retrieval is reported explicitly.
+their retrieved chunks and show the persisted article title when it is available to keep
+the result list inspectable. Duplicate chunk IDs are removed for display. Empty retrieval
+is reported explicitly. Verified citations provide a control to focus the exact matching
+passage; citations that do not match retrieved evidence have no navigation action.
+
+The recent-search panel stores at most ten successful searches in the Streamlit session.
+Restoring an entry reuses the saved retrieval, generation, and graph results rather than
+rerunning external services. This history is not written to a database, file, or browser
+storage and is cleared when the session ends.
 
 When generation returns an answer, the application displays the provider/model and
 evidence-sufficiency status. The production generator validates citations against supplied
@@ -96,18 +110,21 @@ uses the configured provider.
 
 ## Query decomposition
 
-The “Optional query decomposition” section is an integration placeholder only. It reports
-that decomposition is unavailable and does not transform or submit user questions. A
-future implementation would require an explicit provider-backed design and validation;
-Phase 5.1 introduces no decomposition algorithm.
+The “Optional query decomposition” section remains an integration placeholder only. It
+reports that decomposition is unavailable and does not transform or submit user
+questions. A future implementation would require an explicit provider-backed design and
+validation; no decomposition algorithm has been implemented.
 
 ## Graph exploration
 
 After retrieval, the graph service queries only relationships connected to the returned
 chunk IDs. Results are bounded to at most 50 chunks, 60 entities in the UI call, and 100
-semantic edges by default. The user may filter visible relationship types and inspect the
-serialized node/edge table. Nodes and edges are constructed only from records returned by
-Neo4j; absent or empty subgraphs are called out instead of fabricated.
+semantic edges by default. When comparing strategies, the graph view uses the union of
+their retrieved chunk IDs (at most 40 with the current top-k cap). The user may filter
+visible relationship types, focus a chunk and its directly connected nodes, inspect an
+individual node, and inspect the node/edge table. Nodes and edges are constructed only
+from records returned by Neo4j; absent or empty subgraphs are called out instead of
+fabricated.
 
 The Neo4j connection's `read_session()` is used for these queries. The application does
 not write to, rebuild, or change the graph.

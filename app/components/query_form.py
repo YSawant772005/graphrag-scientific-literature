@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 import streamlit as st
 
-from app.services.retrieval_service import MODE_LABELS, RetrievalMode, RetrievalOptions
-from app.utils.config import DEFAULT_TOP_K, MAX_TOP_K, MIN_TOP_K
+from app.services.retrieval_service import MODE_LABELS, RetrievalOptions
+from app.utils.config import MAX_TOP_K, MIN_TOP_K
 from app.utils.state import clear_results
 
 EXAMPLE_QUESTIONS: tuple[str, ...] = (
@@ -25,6 +25,27 @@ class QuerySubmission:
 
     query: str
     generate_answer: bool
+    compare_strategies: bool = False
+
+
+def build_query_submission(
+    query: str,
+    example: str,
+    *,
+    generate_answer: bool,
+    compare_strategies: bool,
+) -> QuerySubmission | None:
+    """Normalize the form fields and choose an example only when input is blank."""
+    active_query = query.strip()
+    if not active_query and example != "(choose an example)":
+        active_query = example.strip()
+    if not active_query:
+        return None
+    return QuerySubmission(
+        query=active_query,
+        generate_answer=generate_answer,
+        compare_strategies=compare_strategies,
+    )
 
 
 def render_retrieval_configuration() -> RetrievalOptions:
@@ -34,7 +55,7 @@ def render_retrieval_configuration() -> RetrievalOptions:
         "Retrieval strategy",
         options=list(MODE_LABELS),
         format_func=lambda key: MODE_LABELS[key],
-        index=0,
+        key="retrieval_mode",
         help=(
             "Vector-only is the default because Phase 4.2 found that the current graph "
             "reranker reduces ranking quality on the evaluation sample."
@@ -44,7 +65,7 @@ def render_retrieval_configuration() -> RetrievalOptions:
         "Number of retrieved chunks",
         min_value=MIN_TOP_K,
         max_value=MAX_TOP_K,
-        value=DEFAULT_TOP_K,
+        key="top_k",
         help="The retrieval pipeline returns this many ranked chunks.",
     )
     if mode == "graph":
@@ -58,7 +79,7 @@ def render_retrieval_configuration() -> RetrievalOptions:
             "Recommended. Vector-only retrieval was the strongest strategy in the Phase 4.2 "
             "holdout evaluation."
         )
-    return RetrievalOptions(mode=RetrievalMode(mode), top_k=top_k)
+    return RetrievalOptions(mode=mode, top_k=top_k)
 
 
 def render_query_form() -> QuerySubmission | None:
@@ -89,26 +110,40 @@ def render_query_form() -> QuerySubmission | None:
                 "evidence remains inspectable. No mock answer is shown."
             ),
         )
+        compare_strategies = st.checkbox(
+            "Compare vector-only with experimental graph-expanded retrieval",
+            value=False,
+            key="compare_strategies",
+            help=(
+                "Runs both existing retrieval modes separately and displays their evidence "
+                "in separate tabs. This requires two retrieval passes; it does not change "
+                "the ranking formula or imply that graph expansion is better."
+            ),
+        )
         submitted = st.form_submit_button("Search literature", type="primary")
     if not submitted:
         return None
 
-    active_query = query.strip()
-    if not active_query and example != "(choose an example)":
-        active_query = example
-    if not active_query:
+    submission = build_query_submission(
+        query,
+        example,
+        generate_answer=generate_answer,
+        compare_strategies=compare_strategies,
+    )
+    if submission is None:
         st.session_state["question_text"] = ""
         clear_results(st.session_state)
         st.warning("Enter a scientific question or choose an example.")
         return None
 
-    st.session_state["question_text"] = active_query
-    return QuerySubmission(query=active_query, generate_answer=generate_answer)
+    st.session_state["question_text"] = submission.query
+    return submission
 
 
 __all__ = [
     "EXAMPLE_QUESTIONS",
     "QuerySubmission",
+    "build_query_submission",
     "render_query_form",
     "render_retrieval_configuration",
 ]

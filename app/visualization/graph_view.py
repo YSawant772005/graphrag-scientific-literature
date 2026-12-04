@@ -70,6 +70,7 @@ def create_figure(
     subgraph: GraphSubgraph,
     *,
     visible_relationships: Sequence[str] | None = None,
+    focused_node_id: str | None = None,
 ) -> go.Figure | None:
     """Create an interactive Plotly figure, or ``None`` for an empty subgraph."""
     if subgraph.is_empty:
@@ -78,6 +79,9 @@ def create_figure(
     if graph.number_of_nodes() == 0:
         return None
     positions = _positions(graph)
+    focused_nodes: set[str] = set()
+    if focused_node_id in graph:
+        focused_nodes = {focused_node_id, *graph.neighbors(focused_node_id)}
     visible = (
         set(visible_relationships) if visible_relationships is not None else set(RELATIONSHIPS)
     )
@@ -116,6 +120,7 @@ def create_figure(
                 text=hover,
                 name=relationship,
                 legendgroup="relationships",
+                opacity=0.35 if focused_nodes else 1.0,
             )
         )
 
@@ -129,9 +134,15 @@ def create_figure(
                 y=[positions[node_id][1] for node_id in node_ids],
                 mode="markers+text",
                 marker={
-                    "size": NODE_SIZES[kind],
+                    "size": [
+                        NODE_SIZES[kind] + 8 if node_id == focused_node_id else NODE_SIZES[kind]
+                        for node_id in node_ids
+                    ],
                     "color": NODE_COLORS[kind],
                     "line": {"color": "#ffffff", "width": 1.5},
+                    "opacity": [1.0 if node_id in focused_nodes else 0.22 for node_id in node_ids]
+                    if focused_nodes
+                    else 1.0,
                 },
                 text=[str(graph.nodes[node_id].get("label", node_id)) for node_id in node_ids],
                 textposition="top center",

@@ -5,11 +5,29 @@ from __future__ import annotations
 import streamlit as st
 
 from app.services.generation_service import GenerationOutcome
+from app.services.graph_service import GraphSubgraph
 from app.services.retrieval_service import RetrievalOutcome
 from app.utils.formatting import build_citation_summary, format_score, safe_text
+from app.utils.state import set_evidence_focus
 
 
-def _render_citations(outcome: GenerationOutcome, retrieval: RetrievalOutcome) -> None:
+def _article_titles(subgraph: GraphSubgraph | None) -> dict[str, str]:
+    if subgraph is None:
+        return {}
+    return {
+        node.node_id.removeprefix("article:"): node.label
+        for node in subgraph.nodes
+        if node.kind == "article"
+        and node.node_id.startswith("article:")
+        and node.label != f"PMID {node.node_id.removeprefix('article:')}"
+    }
+
+
+def _render_citations(
+    outcome: GenerationOutcome,
+    retrieval: RetrievalOutcome,
+    subgraph: GraphSubgraph | None,
+) -> None:
     if outcome.answer is None:
         return
     summary = build_citation_summary(outcome.answer, retrieval.chunks)
@@ -18,12 +36,22 @@ def _render_citations(outcome: GenerationOutcome, retrieval: RetrievalOutcome) -
         return
 
     st.markdown("**Citations**")
+    article_titles = _article_titles(subgraph)
     for view in summary.verified:
         chunk = view.chunk
         if chunk is None:
             continue
+        title = article_titles.get(chunk.article_id)
         st.markdown(f"**PMID {chunk.article_id}** · `{chunk.chunk_id}`")
+        if title:
+            st.text(safe_text(title, limit=120))
         st.caption(safe_text(chunk.text, limit=280))
+        if st.button(
+            f"Show passage · PMID {chunk.article_id}",
+            key=f"show-citation-{chunk.chunk_id}",
+        ):
+            if set_evidence_focus(st.session_state, chunk.chunk_id):
+                st.rerun()
     if summary.unverified_count:
         st.error(
             "The provider returned citation references that did not match the retrieved "
@@ -34,6 +62,7 @@ def _render_citations(outcome: GenerationOutcome, retrieval: RetrievalOutcome) -
 def render_answer(
     generation: GenerationOutcome | None,
     retrieval: RetrievalOutcome | None,
+    subgraph: GraphSubgraph | None = None,
 ) -> bool:
     """Render the answer panel and return whether a generation retry was requested."""
     st.subheader("Answer")
@@ -65,7 +94,7 @@ def render_answer(
             f"Provider: {answer.provider} · Model: {answer.model} · "
             f"Sufficient evidence: {answer.sufficient_evidence}"
         )
-        _render_citations(generation, retrieval)
+        _render_citations(generation, retrieval, subgraph)
 
     if retrieval.chunks and (generation is None or not generation.has_answer):
         retry_requested = st.button(

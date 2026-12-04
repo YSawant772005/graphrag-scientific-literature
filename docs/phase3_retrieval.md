@@ -140,3 +140,150 @@ pytest -q tests/integration/test_phase3_retrieval.py
 
 It verifies an actual vector query and shared-Entity expansion without creating schema,
 changing graph data, or using evaluation answers.
+
+## Live Ollama validation procedure
+
+The configured defaults are `GRAPHRAG_LLM__PROVIDER=ollama`,
+`GRAPHRAG_LLM__OLLAMA_MODEL=llama3.1`, and
+`GRAPHRAG_LLM__OLLAMA_BASE_URL=http://localhost:11434`. Ollama's native HTTP integration
+uses `POST /api/chat` through Python's standard-library HTTP client; no dependency
+change is required.
+
+Install Ollama for Windows using the official installer from
+[ollama.com/download](https://ollama.com/download). The Windows app normally starts the
+service in the background. If the API is not responding and the Ollama app is not
+already running, start `ollama serve` in a separate PowerShell window and leave it
+running. In another PowerShell window, pull and verify the configured model:
+
+```powershell
+ollama pull llama3.1
+ollama list
+ollama show llama3.1
+(Invoke-RestMethod -Method Get -Uri "http://localhost:11434/api/tags").models |
+    Select-Object name
+```
+
+`ollama show llama3.1` must succeed and the `/api/tags` output must include the installed
+model. Verify the application's effective provider settings without printing any
+credentials:
+
+```powershell
+@'
+from sci_graphrag.config import get_settings
+
+settings = get_settings()
+assert settings.llm.provider == "ollama"
+assert settings.llm.ollama_model == "llama3.1"
+assert settings.llm.ollama_base_url == "http://localhost:11434"
+print(settings.llm.provider, settings.llm.ollama_model, settings.llm.ollama_base_url)
+'@ | python -
+```
+
+Do not copy credentials into repository files.
+
+Run the application against three deterministically selected PubMedQA questions. This
+performs vector-only and graph-expanded retrieval and makes one generation request for
+each evidence set:
+
+```powershell
+python scripts/run_phase3_evaluation.py `
+  --sample-size 3 --seed 42 --top-k 5 --generate `
+  --output reports/tables/phase3_ollama_smoke.json
+```
+
+The command uses the application’s configured provider and fails with a non-zero exit
+if the provider is unavailable, the response is malformed, or a cited Chunk ID was not
+in the supplied evidence. The following check verifies that all six generated answers
+were returned and that every citation is present in that answer's retrieved evidence:
+
+```powershell
+@'
+import json
+from pathlib import Path
+
+report = json.loads(
+    Path("reports/tables/phase3_ollama_smoke.json").read_text(encoding="utf-8")
+)
+assert report["generation_enabled"] and report["sample_size"] == 3
+assert len(report["comparisons"]) == 3
+for row in report["comparisons"]:
+    for mode, answer_key, evidence_key in (
+        ("vector", "vector_answer", "vector_chunks"),
+        ("expanded", "expanded_answer", "expanded_chunks"),
+    ):
+        answer = row[answer_key]
+        assert answer is not None
+        evidence_ids = {chunk["chunk_id"] for chunk in row[evidence_key]}
+        citation_ids = {citation["chunk_id"] for citation in answer["citations"]}
+        assert citation_ids <= evidence_ids
+        if answer["sufficient_evidence"]:
+            assert citation_ids
+        print(row["article_id"], mode, "sufficient=", answer["sufficient_evidence"])
+print("Validated six answers and their evidence citations.")
+'@ | python -
+```
+
+The report includes questions, retrieved scientific text, generated answers, and
+citations, but not `long_answer`, `final_decision`, or PubMedQA `context`; it is ignored
+by Git under `reports/tables/`.
+
+Check empty-evidence abstention independently. This path does not contact Ollama:
+
+```powershell
+@'
+from sci_graphrag.config import get_settings
+from sci_graphrag.generation import AnswerGenerator
+
+answer = AnswerGenerator(get_settings()).generate(
+    "What does the evidence show?",
+    [],
+)
+assert not answer.sufficient_evidence and not answer.citations
+assert "insufficient" in answer.answer.lower()
+print(answer.answer)
+'@ | python -
+```
+
+Check provider-error and timeout handling with the deterministic unit tests:
+
+```powershell
+python -m pytest -q tests/unit/test_generation.py
+```
+
+That test module simulates an HTTP 503 response and a request timeout, and verifies that
+they surface as `GenerationError`. These are not live Ollama failure tests. To confirm
+the connection-failure path against a local closed port without changing `.env`, run:
+
+```powershell
+@'
+from types import SimpleNamespace
+from sci_graphrag.config import get_settings
+from sci_graphrag.generation import AnswerGenerator, GenerationError
+
+settings = get_settings()
+settings.llm.ollama_base_url = "http://127.0.0.1:1"
+evidence = [SimpleNamespace(
+    article_id="pmid:1",
+    chunk_id="1:semantic:0000",
+    text="A small test evidence passage.",
+)]
+try:
+    AnswerGenerator(settings, timeout=1).generate("Test question?", evidence)
+except GenerationError as exc:
+    print("Expected provider error:", exc)
+else:
+    raise SystemExit("Expected the closed local port to fail.")
+'@ | python -
+```
+
+Run the seeded 10-question comparison only after the three-question smoke test succeeds:
+
+```powershell
+python scripts/run_phase3_evaluation.py `
+  --sample-size 10 --seed 42 --top-k 5 --generate `
+  --output reports/tables/phase3_ollama_evaluation.json
+```
+
+This compares generated answers; it does not establish clinical correctness by itself.
+Review each answer against its cited retrieved text. PubMedQA reference answers and
+labels remain evaluation-only and are not passed into retrieval or generation.

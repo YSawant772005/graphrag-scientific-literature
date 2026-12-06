@@ -311,3 +311,4 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 - No credentials, datasets, embeddings, or generated reports are committed.
 - Phase completion reports include actual commands and results.
 
+

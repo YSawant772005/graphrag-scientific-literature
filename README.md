@@ -1,3 +1,22 @@
+﻿<h1 align="center">GraphRAG for Scientific Literature (PubMed + Neo4j)</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/Neo4j-Knowledge_Graph-008CC1?style=for-the-badge&logo=neo4j&logoColor=white" alt="Neo4j" />
+  <img src="https://img.shields.io/badge/Streamlit-Evidence_Explorer-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white" alt="Streamlit" />
+  <img src="https://img.shields.io/badge/Evaluation-Anti--Leakage_Verified-0F766E?style=for-the-badge" alt="Evaluation" />
+</p>
+
+## Product &amp; Evaluation Highlights (PM Lens)
+
+- **Problem Solved:** Biomedical researchers need verifiable, passage-grounded answers—while AI teams need controlled evidence before adopting complex Knowledge Graph RAG over simpler vector retrieval.
+- **Product &amp; Evaluation Discipline:**
+  - **Strict Anti-Leakage:** PubMedQA questions, answers, and decision labels are never embedded in the retrieval graph.
+  - **Corpus Hygiene:** Retracted articles (10 flagged records out of 5,000 PMIDs) are excluded before chunking.
+  - **Honest Negative Result:** On the 200-question benchmark, generic shared-entity graph expansion reduced retrieval accuracy relative to vector-only search—so **vector-only remains the production default** while graph expansion is isolated for experimentation.
+  - **Claim Verification UX:** Streamlit UI surfaces SUPPORTED, CONTRADICTED, and NOT_ESTABLISHED states with clickable evidence provenance.
+
+---
 # GraphRAG for Scientific Literature
 
 A production-minded GraphRAG system for scientific literature. This repository is intentionally separate from any other project, including DevAssist TurboVec.
@@ -43,46 +62,46 @@ artifacts.
 
 ## Scope and roadmap
 
-1. **Phase 0 — Setup and architecture** *(complete)*
+1. **Phase 0 â€” Setup and architecture** *(complete)*
    - Isolated Python 3.11 environment via `pyproject.toml`
    - `sci_graphrag` package structure
    - Typed configuration and structured logging
    - Docker Compose for Neo4j + APOC + GDS
    - Unit tests and documentation
 
-2. **Phase 1 — Ingestion and chunking** *(complete)*
+2. **Phase 1 â€” Ingestion and chunking** *(complete)*
    - PubMedQA `pqa_labeled` evaluation-only mapping (1,000 PMIDs)
    - NCBI E-utilities retrieval by exact PMID (1,000 + 4,000)
    - Deterministic seeded supplemental selection
    - Fixed-size, sentence-based, and semantic clustering chunking
    - `all-MiniLM-L6-v2` embeddings (384 dimensions)
 
-3. **Phase 2 — Knowledge graph** *(complete; live graph independently validated)*
+3. **Phase 2 â€” Knowledge graph** *(complete; live graph independently validated)*
    - Ingest articles, semantic chunks, extracted entities, and approximate similarity edges
    - Create and validate the 384-dimensional cosine vector index
 
-4. **Phase 3 — Retrieval and generation** *(implemented)*
+4. **Phase 3 â€” Retrieval and generation** *(implemented)*
    - Vector retrieval with bounded shared-Entity graph expansion and transparent reranking
    - Configurable OpenAI/Ollama/TGI-compatible answer generation
    - Seeded PubMedQA retrieval comparison; generation requires a running configured provider
 
-5. **Phase 4 — Evaluation** *(implemented; offline and live Neo4j retrieval executed)*
+5. **Phase 4 â€” Evaluation** *(implemented; offline and live Neo4j retrieval executed)*
    - Deterministic 200-question PubMedQA sample with recorded exclusions and leakage guards
    - Recall@5, Recall@10, and MRR for vector-only and graph-expanded retrieval
    - Fixed-token, sentence-boundary, and semantic chunking comparison where artifacts exist
    - Optional ROUGE-L and BERTScore generation evaluation when real answers are supplied
 
-6. **Phase 5.1 — Interactive application foundation** *(implemented)*
+6. **Phase 5.1 â€” Interactive application foundation** *(implemented)*
    - Streamlit question interface over the existing vector-only retrieval default
    - Experimental graph-expanded retrieval, evidence inspection, citation validation,
      and query-scoped knowledge graph visualisation
    - Optional provider-backed generation with explicit unavailable states
-7. **Phase 5.2 — Interactive evidence exploration** *(implemented)*
+7. **Phase 5.2 â€” Interactive evidence exploration** *(implemented)*
    - Verified citations navigate to the corresponding retrieved passage
    - Bounded graph focus and node inspection, plus session-only search history
    - Optional strategy comparison using separate existing retrieval passes; no ranking or
      data changes
-8. **Phase 5.3 & Completion — Claim verification, GDS centrality experiments, and scientific evaluation** *(implemented)*
+8. **Phase 5.3 & Completion â€” Claim verification, GDS centrality experiments, and scientific evaluation** *(implemented)*
    - Explicit OpenAI, Ollama, or TGI provider configuration; no silent provider fallback
    - Bounded retrieved-evidence context, claim-level scientific generation, and
      evidence verification (`SUPPORTED`, `CONTRADICTED`, `NOT_ESTABLISHED`)
@@ -98,48 +117,48 @@ Each phase requires explicit approval before implementation begins.
 
 ```text
 graphrag-scientific-literature/
-├── data/
-│   ├── raw/          # downloaded source data, ignored by Git
-│   ├── processed/    # normalized records, ignored by Git
-│   ├── chunks/       # chunk outputs, ignored by Git
-│   ├── embeddings/   # 384-dim chunk embeddings, ignored by Git
-│   ├── manifests/    # selection and corpus provenance, ignored by Git
-│   └── evaluation/   # evaluation-only PubMedQA artifacts, ignored by Git
-├── docs/
-│   ├── architecture.md
-│   ├── data_sources.md
-│   ├── decisions.md
-│   └── phase5_application.md
-├── app/              # modular Streamlit application
-├── notebooks/        # reserved for analysis notebooks
-├── reports/
-│   ├── figures/
-│   └── tables/
-├── scripts/          # Phase 1–4 runners and the Phase 5 live-generation smoke check
-├── src/sci_graphrag/
-│   ├── config/
-│   │   ├── __init__.py
-│   │   └── settings.py
-│   ├── graph/        # Neo4j schema, entity extraction, and Phase 2 ingestion
-│   ├── retrieval/    # vector search, shared-Entity expansion, ranking, comparison
-│   ├── generation/   # evidence-bounded OpenAI/Ollama/TGI-compatible generation
-│   ├── evaluation/   # Phase 4 dataset, metrics, reports, and charts
-│   ├── ingestion/
-│   ├── chunking/
-│   ├── embeddings/
-│   ├── visualization/
-│   ├── __init__.py
-│   ├── io.py
-│   ├── logging.py
-│   └── pipeline.py
-├── tests/
-│   ├── integration/
-│   ├── evaluation/
-│   └── unit/
-├── .env.example
-├── .gitignore
-├── docker-compose.yml
-└── pyproject.toml
+â”œâ”€â”€ data/
+â”‚   â”œâ”€â”€ raw/          # downloaded source data, ignored by Git
+â”‚   â”œâ”€â”€ processed/    # normalized records, ignored by Git
+â”‚   â”œâ”€â”€ chunks/       # chunk outputs, ignored by Git
+â”‚   â”œâ”€â”€ embeddings/   # 384-dim chunk embeddings, ignored by Git
+â”‚   â”œâ”€â”€ manifests/    # selection and corpus provenance, ignored by Git
+â”‚   â””â”€â”€ evaluation/   # evaluation-only PubMedQA artifacts, ignored by Git
+â”œâ”€â”€ docs/
+â”‚   â”œâ”€â”€ architecture.md
+â”‚   â”œâ”€â”€ data_sources.md
+â”‚   â”œâ”€â”€ decisions.md
+â”‚   â””â”€â”€ phase5_application.md
+â”œâ”€â”€ app/              # modular Streamlit application
+â”œâ”€â”€ notebooks/        # reserved for analysis notebooks
+â”œâ”€â”€ reports/
+â”‚   â”œâ”€â”€ figures/
+â”‚   â””â”€â”€ tables/
+â”œâ”€â”€ scripts/          # Phase 1â€“4 runners and the Phase 5 live-generation smoke check
+â”œâ”€â”€ src/sci_graphrag/
+â”‚   â”œâ”€â”€ config/
+â”‚   â”‚   â”œâ”€â”€ __init__.py
+â”‚   â”‚   â””â”€â”€ settings.py
+â”‚   â”œâ”€â”€ graph/        # Neo4j schema, entity extraction, and Phase 2 ingestion
+â”‚   â”œâ”€â”€ retrieval/    # vector search, shared-Entity expansion, ranking, comparison
+â”‚   â”œâ”€â”€ generation/   # evidence-bounded OpenAI/Ollama/TGI-compatible generation
+â”‚   â”œâ”€â”€ evaluation/   # Phase 4 dataset, metrics, reports, and charts
+â”‚   â”œâ”€â”€ ingestion/
+â”‚   â”œâ”€â”€ chunking/
+â”‚   â”œâ”€â”€ embeddings/
+â”‚   â”œâ”€â”€ visualization/
+â”‚   â”œâ”€â”€ __init__.py
+â”‚   â”œâ”€â”€ io.py
+â”‚   â”œâ”€â”€ logging.py
+â”‚   â””â”€â”€ pipeline.py
+â”œâ”€â”€ tests/
+â”‚   â”œâ”€â”€ integration/
+â”‚   â”œâ”€â”€ evaluation/
+â”‚   â””â”€â”€ unit/
+â”œâ”€â”€ .env.example
+â”œâ”€â”€ .gitignore
+â”œâ”€â”€ docker-compose.yml
+â””â”€â”€ pyproject.toml
 ```
 
 The Phase 4 evaluation runner compares vector-only and graph-expanded retrieval on a
@@ -278,16 +297,17 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 
 ## Documentation
 
-- `docs/architecture.md` — system architecture and data flow
-- `docs/data_sources.md` — approved PubMedQA/NCBI sources, exact query, and selection procedure
-- `docs/phase2_knowledge_graph.md` — graph schema, setup, ingestion, entities, vector index, and inspection queries
-- `docs/phase3_retrieval.md` — retrieval, graph expansion, ranking, generation, and comparison runner
-- `docs/phase4_evaluation.md` — evaluation dataset, metrics, results, reproducibility, and limitations
-- `docs/phase5_application.md` — Streamlit architecture, setup, operation, and limitations
-- `docs/decisions.md` — architecture decision records and version verification notes
+- `docs/architecture.md` â€” system architecture and data flow
+- `docs/data_sources.md` â€” approved PubMedQA/NCBI sources, exact query, and selection procedure
+- `docs/phase2_knowledge_graph.md` â€” graph schema, setup, ingestion, entities, vector index, and inspection queries
+- `docs/phase3_retrieval.md` â€” retrieval, graph expansion, ranking, generation, and comparison runner
+- `docs/phase4_evaluation.md` â€” evaluation dataset, metrics, results, reproducibility, and limitations
+- `docs/phase5_application.md` â€” Streamlit architecture, setup, operation, and limitations
+- `docs/decisions.md` â€” architecture decision records and version verification notes
 
 ## Git discipline
 
 - One phase per commit and one phase approval gate at a time.
 - No credentials, datasets, embeddings, or generated reports are committed.
 - Phase completion reports include actual commands and results.
+

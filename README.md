@@ -17,11 +17,10 @@
   - **Claim Verification UX:** Streamlit UI surfaces SUPPORTED, CONTRADICTED, and NOT_ESTABLISHED states with clickable evidence provenance.
 
 
-### My Role & Product Management Contributions (@YSawant772005)
-- **Role:** AI Product Manager & Evaluation Owner (Hypothesis Framing -> Anti-Leakage Design -> Honest Benchmarking)
-- **Anti-Leakage & Hygiene Rules:** Strictly isolated PubMedQA evaluation answers from the Neo4j graph and excluded 10 retracted abstracts prior to chunking.
-- **Product Integrity Over Hype:** When the 200-question evaluation showed shared-entity graph expansion reduced retrieval accuracy relative to vector-only search, documented the negative result transparently and kept **vector-only as the production default** in the Streamlit app while isolating graph expansion as an experimental comparison toggle.
-
+### My Role & Product Decisions (@YSawant772005)
+- **What I Owned:** Product goals, test fairness rules, evaluation design, and Streamlit UI.
+- **Fair Testing First:** Kept test questions and answers completely out of the search database, and removed 10 retracted papers so results stayed clean.
+- **Choosing Accuracy Over Hype:** When testing on 200 questions showed that graph expansion actually hurt accuracy compared to normal vector search, I reported the result honestly and kept **vector-only search as the default** instead of forcing extra complexity.
 ---
 # GraphRAG for Scientific Literature
 

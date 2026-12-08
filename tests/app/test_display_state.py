@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.services.generation_service import GenerationOutcome
-from app.services.graph_service import GraphSubgraph
+from app.services.graph_service import GraphEdge, GraphNode, GraphSubgraph
 from app.services.query_decomposition import QueryDecompositionResult
 from app.services.retrieval_service import RetrievalOptions, RetrievalOutcome
 from app.utils.formatting import (
@@ -12,9 +12,14 @@ from app.utils.formatting import (
     format_pmid,
 )
 from app.utils.state import (
+    GRAPH_VIEW_EXPLORE,
+    GRAPH_VIEW_QUESTION,
+    MAX_KNOWN_GRAPH_NODES,
     clear_results,
     ensure_session_state,
+    expand_graph_view,
     has_results,
+    remember_graph_nodes,
     restore_search_history,
     set_evidence_focus,
     store_search_error,
@@ -268,3 +273,119 @@ def test_format_pmid_avoids_duplicate_prefix() -> None:
     assert format_pmid("pmid:21881325") == "PMID 21881325"
     assert format_pmid("PMID:21881325") == "PMID 21881325"
     assert format_pmid("21881325") == "PMID 21881325"
+
+
+def test_session_state_seeds_independent_graph_view_defaults() -> None:
+    state: dict[str, object] = {}
+    ensure_session_state(state)
+
+    assert state["graph_view_mode"] == GRAPH_VIEW_QUESTION
+    assert state["graph_question_expansion"] is None
+    assert state["graph_explore_subgraph"] is None
+    assert state["graph_known_nodes"] == {}
+    assert GRAPH_VIEW_EXPLORE != GRAPH_VIEW_QUESTION
+    # Mutable defaults must be independent per session.
+    state["graph_known_nodes"]["x"] = GraphNode("entity:ENTITY:x", "entity", "x")
+    other: dict[str, object] = {}
+    ensure_session_state(other)
+    assert other["graph_known_nodes"] == {}
+
+
+def test_remember_graph_nodes_is_bounded_and_merges_metadata() -> None:
+    state: dict[str, object] = {}
+    ensure_session_state(state)
+    first = GraphNode("chunk:1", "chunk", "Passage", chunk_id="1")
+    richer = GraphNode(
+        "chunk:1",
+        "chunk",
+        "Passage",
+        chunk_id="1",
+        chunk_text="Full persisted passage text",
+    )
+    remember_graph_nodes(state, [first])
+    remember_graph_nodes(state, [richer])
+
+    stored = state["graph_known_nodes"]["chunk:1"]
+    assert stored.chunk_text == "Full persisted passage text"
+
+    remember_graph_nodes(state, [first])
+    assert state["graph_known_nodes"]["chunk:1"].chunk_text == "Full persisted passage text"
+
+    for index in range(MAX_KNOWN_GRAPH_NODES + 5):
+        remember_graph_nodes(
+            state,
+            [GraphNode(f"entity:ENTITY:E{index}", "entity", f"E{index}")],
+        )
+    assert len(state["graph_known_nodes"]) == MAX_KNOWN_GRAPH_NODES
+
+
+def test_expand_graph_view_merges_neighbourhood_without_losing_existing_nodes() -> None:
+    state: dict[str, object] = {}
+    ensure_session_state(state)
+    article = GraphNode("article:1", "article", "Article one")
+    chunk = GraphNode("chunk:1", "chunk", "Passage one", chunk_id="1")
+    state["graph_question_expansion"] = GraphSubgraph(
+        nodes=(article,),
+        edges=(),
+    )
+
+    merged = expand_graph_view(
+        state,
+        expansion_key="graph_question_expansion",
+        neighborhood=GraphSubgraph(
+            nodes=(
+                article,
+                chunk,
+                GraphNode("entity:ENTITY:A", "entity", "A"),
+            ),
+            edges=(
+                GraphEdge("article:1", "chunk:1", "HAS_CHUNK"),
+                GraphEdge("chunk:1", "entity:ENTITY:A", "MENTIONS"),
+            ),
+        ),
+    )
+
+    assert merged.node_count == 3
+    assert merged.edge_count == 2
+    assert set(state["graph_known_nodes"]) == {"article:1", "chunk:1", "entity:ENTITY:A"}
+
+
+def test_new_search_resets_question_graph_but_keeps_explorer_graph() -> None:
+    chunk = make_chunk()
+    retrieval = RetrievalOutcome(
+        result=make_result([chunk]),
+        options=RetrievalOptions(),
+        elapsed_seconds=0.1,
+        duplicates_removed=0,
+    )
+    generation = GenerationOutcome(
+        answer=None,
+        provider_available=False,
+        message="provider unavailable",
+        provider="ollama",
+        model="llama3.1",
+    )
+    explore_graph = GraphSubgraph(nodes=(GraphNode("article:9", "article", "Explorer article"),))
+    state: dict[str, object] = {}
+    ensure_session_state(state)
+    state["graph_question_expansion"] = GraphSubgraph(
+        nodes=(GraphNode("chunk:1", "chunk", "Old expansion"),)
+    )
+    state["graph_question_selected"] = "chunk:1"
+    state["graph_explore_subgraph"] = explore_graph
+
+    store_search_results(
+        state,
+        query="new question",
+        options=RetrievalOptions(),
+        retrieval=retrieval,
+        generation=generation,
+    )
+
+    assert state["graph_question_expansion"] is None
+    assert state["graph_question_selected"] is None
+    assert state["graph_explore_subgraph"] is explore_graph
+    assert int(state["graph_question_revision"]) >= 1
+
+    clear_results(state)
+    assert state["graph_explore_subgraph"] is explore_graph

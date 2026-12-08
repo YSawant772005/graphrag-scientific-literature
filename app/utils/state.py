@@ -6,12 +6,12 @@ Streamlit or starting a browser session.
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass, replace
 from typing import Any
 
 from app.services.generation_service import GenerationOutcome
-from app.services.graph_service import GraphSubgraph
+from app.services.graph_service import GraphNode, GraphSubgraph, merge_subgraphs
 from app.services.query_decomposition import QueryDecompositionResult
 from app.services.retrieval_service import (
     RetrievalComparison,
@@ -21,6 +21,10 @@ from app.services.retrieval_service import (
 from app.utils.config import DEFAULT_TOP_K
 
 MAX_SEARCH_HISTORY = 10
+MAX_KNOWN_GRAPH_NODES = 600
+
+GRAPH_VIEW_QUESTION = "Question subgraph"
+GRAPH_VIEW_EXPLORE = "Explore graph"
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,29 @@ STATE_DEFAULTS: dict[str, Any] = {
     "evidence_focus_chunk_id": None,
     "graph_focus_chunk": "All retrieved chunks",
     "graph_selected_node": None,
+    "graph_view_mode": GRAPH_VIEW_QUESTION,
+    "graph_question_expansion": None,
+    "graph_question_selected": None,
+    "graph_question_clicked": None,
+    "graph_question_focus": None,
+    "graph_question_result_key": None,
+    "graph_question_zoom": 1.0,
+    "graph_question_revision": 0,
+    "graph_question_expand_error": None,
+    "graph_question_expand_message": None,
+    "graph_explore_subgraph": None,
+    "graph_explore_results": None,
+    "graph_explore_query": "",
+    "graph_explore_selected": None,
+    "graph_explore_focus": None,
+    "graph_explore_clicked": None,
+    "graph_explore_zoom": 1.0,
+    "graph_explore_revision": 0,
+    "graph_explore_expand_error": None,
+    "graph_explore_message": None,
+    "graph_explore_error": None,
+    "graph_known_nodes": {},
+    "show_graph_explorer": False,
     "retrieval_mode": "vector",
     "top_k": DEFAULT_TOP_K,
     "compare_strategies": False,
@@ -62,8 +89,75 @@ STATE_DEFAULTS: dict[str, Any] = {
 def ensure_session_state(state: MutableMapping[str, Any]) -> None:
     """Populate missing application keys without overwriting existing values."""
     for key, value in STATE_DEFAULTS.items():
-        if key not in state:
-            state[key] = [] if key == "search_history" else value
+        if key in state:
+            continue
+        if key == "search_history":
+            state[key] = []
+        elif isinstance(value, dict):
+            state[key] = dict(value)
+        elif isinstance(value, list):
+            state[key] = list(value)
+        else:
+            state[key] = value
+
+
+def _reset_question_graph(state: MutableMapping[str, Any]) -> None:
+    """Reset the question-focused graph while leaving the independent explorer intact."""
+    state["graph_question_expansion"] = None
+    state["graph_question_selected"] = None
+    state["graph_question_clicked"] = None
+    state["graph_question_focus"] = None
+    state["graph_question_zoom"] = 1.0
+    state["graph_question_revision"] = int(state.get("graph_question_revision") or 0) + 1
+    state["graph_question_expand_error"] = None
+    state["graph_question_expand_message"] = None
+    # Kept for compatibility with earlier session-state snapshots.
+    state["graph_selected_node"] = None
+
+
+def remember_graph_nodes(
+    state: MutableMapping[str, Any],
+    nodes: Iterable[GraphNode],
+) -> None:
+    """Remember bounded node metadata so inspection survives a mode or filter change."""
+    known = dict(state.get("graph_known_nodes") or {})
+    for node in nodes:
+        existing = known.get(node.node_id)
+        if existing is None:
+            known[node.node_id] = node
+            continue
+        known[node.node_id] = replace(
+            existing,
+            label=existing.label or node.label,
+            detail=existing.detail or node.detail,
+            article_title=existing.article_title or node.article_title,
+            article_id=existing.article_id or node.article_id,
+            chunk_id=existing.chunk_id or node.chunk_id,
+            chunk_text=existing.chunk_text or node.chunk_text,
+            entity_name=existing.entity_name or node.entity_name,
+            entity_type=existing.entity_type or node.entity_type,
+            pub_date=existing.pub_date or node.pub_date,
+        )
+    if len(known) > MAX_KNOWN_GRAPH_NODES:
+        known = dict(list(known.items())[-MAX_KNOWN_GRAPH_NODES:])
+    state["graph_known_nodes"] = known
+
+
+def expand_graph_view(
+    state: MutableMapping[str, Any],
+    *,
+    expansion_key: str,
+    neighborhood: GraphSubgraph,
+) -> GraphSubgraph:
+    """Merge a freshly loaded neighbourhood into a bounded graph view."""
+    current = state.get(expansion_key)
+    merged = merge_subgraphs(
+        current if isinstance(current, GraphSubgraph) else None,
+        neighborhood,
+    )
+    state[expansion_key] = merged
+    remember_graph_nodes(state, neighborhood.nodes)
+    return merged
 
 
 def store_search_results(
@@ -90,7 +184,7 @@ def store_search_results(
     state["search_error"] = None
     state["evidence_focus_chunk_id"] = None
     state["graph_focus_chunk"] = "All retrieved chunks"
-    state["graph_selected_node"] = None
+    _reset_question_graph(state)
     history = list(state.get("search_history", []))
     key = (
         query.strip().casefold(),
@@ -148,7 +242,7 @@ def restore_search_history(
     state["search_error"] = None
     state["evidence_focus_chunk_id"] = None
     state["graph_focus_chunk"] = "All retrieved chunks"
-    state["graph_selected_node"] = None
+    _reset_question_graph(state)
 
 
 def store_generation_outcome(
@@ -218,7 +312,7 @@ def clear_results(state: MutableMapping[str, Any]) -> None:
     state["search_error"] = None
     state["evidence_focus_chunk_id"] = None
     state["graph_focus_chunk"] = "All retrieved chunks"
-    state["graph_selected_node"] = None
+    _reset_question_graph(state)
 
 
 def has_results(state: MutableMapping[str, Any]) -> bool:
@@ -228,11 +322,16 @@ def has_results(state: MutableMapping[str, Any]) -> bool:
 
 __all__ = [
     "STATE_DEFAULTS",
+    "GRAPH_VIEW_EXPLORE",
+    "GRAPH_VIEW_QUESTION",
+    "MAX_KNOWN_GRAPH_NODES",
     "MAX_SEARCH_HISTORY",
     "SearchHistoryEntry",
     "clear_results",
     "ensure_session_state",
+    "expand_graph_view",
     "has_results",
+    "remember_graph_nodes",
     "restore_search_history",
     "set_evidence_focus",
     "store_generation_outcome",

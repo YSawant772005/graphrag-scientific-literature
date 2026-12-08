@@ -1,4 +1,4 @@
-# Phase 5.3 — Evidence-grounded scientific application
+# Phase 5.4 — Evidence-grounded scientific application
 
 The application provides a browser interface for asking scientific questions, inspecting
 and navigating retrieved PubMed evidence, optionally generating a grounded answer, and
@@ -16,8 +16,11 @@ structured answer generation with strict citation checks, and optional provider-
 query decomposition. Subsequent handover completion updates add claim-level generation and
 evidence verification (`SUPPORTED`, `CONTRADICTED`, `NOT_ESTABLISHED`), experimental Neo4j
 GDS subgraph centrality (`gds.pageRank.stream` / `gds.betweenness.stream`) with generic
-entity filtering, and scientific answer-quality evaluation. No production vector-only
-retrieval default or Phase 1/2 data was changed.
+entity filtering, and scientific answer-quality evaluation. Phase 5.4 redesigns the
+knowledge-graph interface for clarity and exploration: a deterministic Article → Chunk →
+Entity layout, hidden-by-default labels, click-to-inspect, bounded search and one-hop
+expansion, and separate question-focused and general-explorer products. No production
+vector-only retrieval default or Phase 1/2 data was changed.
 
 ## Architecture
 
@@ -45,10 +48,19 @@ GraphRAGRetriever   AnswerGenerator         Neo4jConnection.read_session
   question needs decomposition, validates the returned subquestions, and leaves the
   original-query workflow intact when decomposition is unavailable.
 - `app/services/graph_service.py` uses `Neo4jConnection.read_session()` and parameterized,
-  read-only queries to fetch only the current result's Articles, Chunks, Entities, and
-  `HAS_CHUNK`, `MENTIONS`, and `SEMANTIC_SIMILAR` edges.
-- `app/visualization/graph_view.py` builds an interactive Plotly graph from that bounded
-  subgraph. No full-graph export is sent to the browser.
+  read-only queries to fetch only bounded Articles, Chunks, Entities, and `HAS_CHUNK`,
+  `MENTIONS`, and `SEMANTIC_SIMILAR` edges. It also provides bounded node search and
+  one-hop neighborhood expansion for the general explorer.
+- `app/visualization/graph_view.py` builds a deterministic layered Article → Chunk →
+  Entity Plotly figure with distinct relationship styles and a hidden-by-default label
+  policy. No full-graph export is sent to the browser.
+- `app/components/graph_workspace.py` provides the shared filters, chart, click selection,
+  inspection panel, expansion, zoom/reset controls, and bounded data tables. The
+  question-focused and explorer products reuse it with namespaced session state.
+- `app/components/graph_panel.py` switches between the question-focused subgraph and the
+  independent general explorer; `app/components/graph_explorer.py` implements bounded
+  search and neighborhood loading. See `docs/graph_visualization.md` for the design and
+  root-cause analysis.
 - `app/utils/` contains UI configuration validation, citation resolution, safe display
   formatting, and session-state helpers.
 
@@ -188,14 +200,36 @@ shown to improve retrieval quality.
 
 ## Graph exploration
 
-After retrieval, the graph service queries only relationships connected to the returned
-chunk IDs. Results are bounded to at most 50 chunks, 60 entities in the UI call, and 100
-semantic edges by default. When comparing strategies, the graph view uses the union of
-their retrieved chunk IDs (at most 40 with the current top-k cap). The user may filter
-visible relationship types, focus a chunk and its directly connected nodes, inspect an
-individual node, and inspect the node/edge table. Nodes and edges are constructed only
-from records returned by Neo4j; absent or empty subgraphs are called out instead of
-fabricated.
+The knowledge-graph tab has two clearly separated products.
+
+**Question subgraph** loads only relationships connected to the Chunk IDs returned by the
+current retrieval (or the union of both strategies when comparison is enabled). It is
+bounded to 50 chunks, 60 entities in the UI call, and 100 semantic edges. Retrieved chunks
+are outlined in amber, and a metrics bar reports nodes, edges, Articles, Chunks, and
+Entities. The view states that a displayed path does not prove a scientific claim.
+
+**Explore graph** is independent of any question and available from onboarding or the graph
+tab. It searches Article titles, Chunk-ID prefixes, or Entity names and initially loads
+only the selected node's persisted immediate neighborhood. Expansion is always one hop at
+a time, capped at 40 neighbors.
+
+Both products share the bounded interactive workspace:
+
+- deterministic Article → Chunk → Entity layout instead of a spring layout;
+- blue Articles, green Chunks, orange Entities; solid `HAS_CHUNK`, dotted `MENTIONS`, and
+  dash-dot `SEMANTIC_SIMILAR` edges;
+- labels hidden by default (hover shows detail; the selected node keeps a shortened label;
+  full titles and passage text appear in the inspection panel);
+- node-kind and relationship filters;
+- click-to-inspect with neighborhood emphasis;
+- on-demand expansion, zoom in/out, reset/fit, pan, scroll zoom, and clear selection;
+- bounded node and relationship data tables.
+
+The combined view is capped at 180 nodes and 420 edges, and truncation is reported rather
+than hidden. Nodes with no surviving relationship under the active filters are retained
+and explained; the application does not fabricate edges to connect them. The full
+78,184-Entity graph is never loaded or sent to the browser. See
+`docs/graph_visualization.md` for the root-cause analysis and full design.
 
 The Neo4j connection's `read_session()` is used for these queries. The application does
 not write to, rebuild, or change the graph.
@@ -250,6 +284,20 @@ human annotation export, run `python scripts/run_answer_quality_evaluation.py`. 
 checks improve traceability and catch polarity/numeric/causality mismatches, but cannot
 replace human review or guarantee scientific correctness; always review answers and cited
 passages.
+
+### Verification record (2026-12-08, Phase 5.4)
+
+- `pytest -q tests` — 295 passed, 3 skipped (opt-in live integration suites only).
+- `ruff check app tests/app` — clean; all changed app/test files are Ruff-formatted. The
+  repo-wide formatter still reports pre-existing differences in unrelated `tests/unit`
+  files.
+- Streamlit health endpoint returned HTTP 200; `AppTest` smoke covered onboarding, the
+  question/explorer mode switch, node selection, expansion, and live explorer search.
+- Live read-only Neo4j counts: 4,990 Articles, 33,683 Chunks, 78,184 Entities, 33,683
+  `HAS_CHUNK`, 344,683 `MENTIONS`, 9,589 `SEMANTIC_SIMILAR`. Search and expansion returned
+  persisted records only.
+- Phase 1/2 artifact SHA-256 values were unchanged (`32d3dedd…`, `87acf4eb…`, `ee23452a…`,
+  `60a80eb3…`, `14f780a9…`, `ab928e11…`).
 
 ### Verification record (2026-12-04)
 

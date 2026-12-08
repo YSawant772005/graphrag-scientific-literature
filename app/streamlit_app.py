@@ -23,6 +23,7 @@ import streamlit as st
 from app.components.about import render_about
 from app.components.answer_panel import render_answer
 from app.components.evidence_panel import render_evidence
+from app.components.graph_explorer import render_graph_explorer
 from app.components.graph_panel import render_graph_panel
 from app.components.header import render_header
 from app.components.history_panel import render_search_history
@@ -253,6 +254,15 @@ def _current_provider_status(settings: Settings) -> ProviderStatus:
     )
 
 
+def _graph_service() -> GraphService | None:
+    """Return the read-only graph service, or ``None`` when Neo4j is unavailable."""
+    try:
+        return GraphService(_cached_runtime().connection)
+    except Exception:
+        LOGGER.exception("Could not create the knowledge-graph service.")
+        return None
+
+
 def _generation_disabled(settings: Settings) -> GenerationOutcome:
     return GenerationOutcome(
         answer=None,
@@ -425,6 +435,15 @@ def _render_onboarding(settings: Settings) -> None:
         "Enter a biomedical research question above (or choose an example under Options) "
         "to retrieve PubMed abstracts, verify factual claims, and view the knowledge graph."
     )
+    if st.checkbox(
+        "Explore the knowledge graph without a question",
+        key="show_graph_explorer",
+        help=(
+            "Search bounded Article, Chunk, and Entity neighbourhoods directly. "
+            "No question, retrieval, or answer generation is required."
+        ),
+    ):
+        render_graph_explorer(_graph_service())
 
 
 def _render_decomposition_notice(
@@ -538,6 +557,7 @@ def main() -> None:
                 subgraph,
                 st.session_state.get("graph_error"),
                 retrieval,
+                graph_service=_graph_service(),
             )
 
 

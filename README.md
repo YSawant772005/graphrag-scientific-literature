@@ -62,8 +62,10 @@ genuine generated answers exist. Phase 5.1 added a Streamlit application foundat
 Phase 5.2 adds evidence navigation, bounded graph inspection, session-only search history,
 and optional strategy comparison. Phase 5.3 adds configurable provider checks,
 evidence-grounded generation with strict citation validation, and opt-in provider-backed
-query decomposition. These phases do not change production retrieval, graph data, or model
-artifacts.
+query decomposition. Phase 5.4 redesigns the knowledge-graph interface with a layered
+layout, hidden-by-default labels, click-to-inspect, bounded search/expansion, and separate
+question-focused and general-explorer views. These phases do not change production
+retrieval, graph data, or model artifacts.
 
 ## Scope and roadmap
 
@@ -115,6 +117,13 @@ artifacts.
    - Optional provider-backed decomposition with bounded/relevant subquestions and
      deduplicated retrieval; multi-category answer-quality evaluation and human-review export
      (`scripts/run_answer_quality_evaluation.py`)
+9. **Phase 5.4 â€” Knowledge-graph visualisation redesign** *(implemented)*
+   - Deterministic Article → Chunk → Entity layout with blue/green/orange encoding and
+     distinct solid/dotted/dash-dot relationships
+   - Hidden-by-default labels, hover detail, click-to-inspect, neighborhood emphasis,
+     node-kind/relationship filters, zoom/pan/reset, and clear selection
+   - Bounded node search and one-hop expansion, plus separate question-focused and
+     independent general-explorer products with enforced 180-node/420-edge caps
 
 Each phase requires explicit approval before implementation begins.
 
@@ -309,6 +318,7 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 - `docs/phase3_retrieval.md` — retrieval, graph expansion, ranking, generation, and comparison runner
 - `docs/phase4_evaluation.md` — evaluation dataset, metrics, results, reproducibility, and limitations
 - `docs/phase5_application.md` — Streamlit architecture, setup, operation, and limitations
+- `docs/graph_visualization.md` — Phase 5.4 graph redesign, root-cause analysis, interaction model, bounds, and validation
 - `docs/decisions.md` — architecture decision records and version verification notes
 
 ## Git discipline

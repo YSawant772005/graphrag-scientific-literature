@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes the GraphRAG scientific-literature system. Phases 0–4 and the
-Phase 5.3 interactive evidence-grounded application are implemented.
+Phase 5.4 interactive evidence-grounded application are implemented.
 
 ## System goal
 
@@ -38,6 +38,7 @@ flowchart LR
 | 5.1 | Existing Phase 1–3 components | Interactive question, evidence, answer, and graph interface | Streamlit browser; Neo4j; optional configured LLM |
 | 5.2 | Phase 5.1 result state and bounded subgraphs | Citation navigation, graph focus/inspection, session history, optional strategy comparison | Streamlit session; Neo4j; optional configured LLM |
 | 5.3 | Retrieved evidence and explicit provider configuration | Bounded evidence-grounded generation, strict citation validation, optional provider-backed query decomposition | Neo4j; selected OpenAI, Ollama, or TGI provider |
+| 5.4 | Existing bounded subgraphs and read-only Neo4j services | Layered, interactive question-focused graph and independent bounded explorer with search, filters, inspection, and one-hop expansion | Streamlit session; Neo4j (read-only) |
 
 ## Package design
 
@@ -75,9 +76,12 @@ existing `sci_graphrag` components and does not duplicate retrieval or generatio
   answer only from the selected strategy.
 - `app/components/` renders the question form, service status, answer/citations, retrieved
   evidence, graph, session-only search history, and scope/limitations. Verified citation
-  controls focus the corresponding retrieved passage.
-- `app/visualization/` converts only the current result's bounded Neo4j subgraph into an
-  interactive Plotly view with chunk focus and node inspection.
+  controls focus the corresponding retrieved passage. Phase 5.4 adds a shared graph
+  workspace, a question-focused subgraph, and an independent searchable explorer.
+- `app/visualization/` converts only the current bounded Neo4j subgraph into an
+  interactive Plotly view using a deterministic Article → Chunk → Entity layout, distinct
+  relationship styles, click selection, and hidden-by-default labels. It never requests
+  or embeds the full graph.
 - `app/utils/` contains display-safe formatting, config validation, and session-state
   helpers. Citation IDs are resolved again against the retrieved chunks before display.
   Search history is capped at ten entries and is not persisted outside Streamlit session

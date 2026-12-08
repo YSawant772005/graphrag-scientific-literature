@@ -180,7 +180,10 @@ def test_invalid_provider_url_is_reported_without_raising() -> None:
     assert "not a valid URL" in status.message
 
 
-def test_openai_without_key_is_unavailable() -> None:
+def test_openai_without_key_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GRAPHRAG_LLM__API_KEY", raising=False)
+    monkeypatch.setattr("sci_graphrag.config.settings.dotenv_values", lambda _path: {})
     settings = get_settings().model_copy(update={"llm": LLMSettings(provider="openai")})
     status = check_provider_availability(settings)
     assert status.available is False

@@ -43,6 +43,7 @@ class SearchHistoryEntry:
 
 STATE_DEFAULTS: dict[str, Any] = {
     "question_text": "",
+    "question_revision": 0,
     "last_query": "",
     "retrieval_options": None,
     "retrieval_outcome": None,
@@ -227,6 +228,7 @@ def restore_search_history(
 ) -> None:
     """Restore a prior in-session result without repeating retrieval or generation."""
     state["question_text"] = entry.query
+    state["question_revision"] = int(state.get("question_revision") or 0) + 1
     state["last_query"] = entry.query
     state["retrieval_options"] = entry.options
     state["retrieval_mode"] = entry.options.mode

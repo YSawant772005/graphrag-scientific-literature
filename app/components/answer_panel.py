@@ -29,6 +29,11 @@ def _format_pmid_tags(chunk_ids: tuple[str, ...], lookup: dict[str, object]) -> 
     return ", ".join(format_pmid(aid) for aid in pmids)
 
 
+def _pubmed_url(article_id: str) -> str:
+    digits = "".join(ch for ch in article_id if ch.isdigit())
+    return f"https://pubmed.ncbi.nlm.nih.gov/{digits}/" if digits else "https://pubmed.ncbi.nlm.nih.gov/"
+
+
 def _render_structured_claims(
     claims: tuple[AnswerClaim, ...],
     retrieval: RetrievalOutcome,
@@ -42,21 +47,22 @@ def _render_structured_claims(
         for index, claim in enumerate(supported, start=1):
             pmid_tags = _format_pmid_tags(claim.supporting_chunk_ids, lookup)
             suffix = f" *({pmid_tags})*" if pmid_tags else ""
-            row_cols = st.columns([5.2, 1.3])
-            row_cols[0].markdown(f"{index}. {claim.claim_text}{suffix}")
-            first_cid = next(
-                (cid for cid in claim.supporting_chunk_ids if cid in lookup),
-                None,
-            )
-            if first_cid is not None:
-                if row_cols[1].button(
-                    "Source",
-                    key=f"inspect-supporting-{index}-{first_cid}",
-                    width="stretch",
-                    help=f"Highlight passage {first_cid}",
-                ):
-                    if set_evidence_focus(st.session_state, first_cid):
-                        st.rerun()
+            with st.container(border=True):
+                row_cols = st.columns([5.2, 1.3])
+                row_cols[0].markdown(f"**{index}.** {claim.claim_text}{suffix}")
+                first_cid = next(
+                    (cid for cid in claim.supporting_chunk_ids if cid in lookup),
+                    None,
+                )
+                if first_cid is not None:
+                    if row_cols[1].button(
+                        "Source",
+                        key=f"inspect-supporting-{index}-{first_cid}",
+                        width="stretch",
+                        help="Highlight supporting passage in Sources",
+                    ):
+                        if set_evidence_focus(st.session_state, first_cid):
+                            st.rerun()
     else:
         st.info(
             "No factual claims could be verified from the retrieved abstracts for this question."
@@ -104,21 +110,25 @@ def _render_sources(
         seen_articles.add(chunk.article_id)
         title = view.citation.article_title or article_titles.get(chunk.article_id)
         label = safe_text(title, limit=95) if title else f"Article {chunk.article_id}"
-        src_cols = st.columns([5.2, 1.3])
-        src_cols[0].markdown(f"- **{label}** · `{format_pmid(chunk.article_id)}`")
-        if src_cols[1].button(
-            "View",
-            key=f"show-citation-{chunk.chunk_id}",
-            width="stretch",
-            help=f"Open passage {chunk.chunk_id}",
-        ):
-            if set_evidence_focus(st.session_state, chunk.chunk_id):
-                st.rerun()
+        pmid_text = format_pmid(chunk.article_id)
+        with st.container(border=True):
+            src_cols = st.columns([5.2, 1.3])
+            src_cols[0].markdown(
+                f"**{label}** · [{pmid_text}]({_pubmed_url(chunk.article_id)})"
+            )
+            if src_cols[1].button(
+                "Read",
+                key=f"show-citation-{chunk.chunk_id}",
+                width="stretch",
+                help="Open this passage in the Sources panel",
+            ):
+                if set_evidence_focus(st.session_state, chunk.chunk_id):
+                    st.rerun()
 
     if summary.unverified_count:
         st.error(
-            f"{summary.unverified_count} invalid citation reference(s) were blocked because "
-            "they did not match retrieved evidence."
+            f"{summary.unverified_count} unverified citation reference(s) were filtered out "
+            "because they did not match the retrieved abstracts."
         )
 
 
@@ -127,20 +137,25 @@ def render_answer(
     retrieval: RetrievalOutcome | None,
     subgraph: GraphSubgraph | None = None,
 ) -> bool:
-    """Render a clean, structured scientific answer with claim verification."""
-    st.subheader("Answer")
+    """Render a clean, structured scientific answer without internal system diagnostics."""
+    st.subheader("Verified Answer")
     if retrieval is None:
         return False
 
     retry_requested = False
     if generation is None:
-        st.info("Retrieval complete. Click below to generate a verified answer.")
+        st.info("Evidence passages are ready. Click below to synthesize a verified answer.")
     elif generation.answer is None:
         if generation.attempted:
-            st.warning(generation.message)
-            st.caption(f"Provider: {generation.provider} · Model: {generation.model}")
+            st.warning(
+                "Automated summary is temporarily unavailable. You can still read all matching "
+                "PubMed passages and explore connected concepts on the right."
+            )
         else:
-            st.info(generation.message)
+            st.info(
+                "Summary synthesis was turned off for this search. Matching PubMed passages are "
+                "shown on the right."
+            )
     else:
         answer = generation.answer
         verification = answer.verification_summary
@@ -182,7 +197,7 @@ def render_answer(
 
     if retrieval.chunks and (generation is None or not generation.has_answer):
         retry_requested = st.button(
-            "Generate answer from these chunks",
+            "Generate answer from these passages",
             key="generate_answer_button",
             type="primary",
         )

@@ -48,9 +48,9 @@ def _render_question_view(
     counts = merged.counts_by_kind()
     columns = st.columns(5)
     columns[0].metric("Nodes", merged.node_count)
-    columns[1].metric("Edges", merged.edge_count)
+    columns[1].metric("Links", merged.edge_count)
     columns[2].metric("Articles", counts["article"])
-    columns[3].metric("Chunks", counts["chunk"])
+    columns[3].metric("Passages", counts["chunk"])
     columns[4].metric("Entities", counts["entity"])
 
     retrieved_chunk_ids = {f"chunk:{chunk.chunk_id}" for chunk in retrieval.chunks}
@@ -61,11 +61,16 @@ def _render_question_view(
         emphasized_node_ids=retrieved_chunk_ids,
         expansion_state_key="graph_question_expansion",
         caption=(
-            "Question-focused view. Chunks from the current retrieval are outlined in amber. "
-            "Only persisted relationships connected to this evidence are shown; the graph "
-            "does not prove a scientific claim."
+            "Passages from this question are outlined in amber. Links are saved graph "
+            "structure, not proof of a scientific claim."
         ),
     )
+
+
+_VIEW_LABELS = {
+    GRAPH_VIEW_QUESTION: "This question",
+    GRAPH_VIEW_EXPLORE: "Explore graph",
+}
 
 
 def render_graph_panel(
@@ -78,11 +83,12 @@ def render_graph_panel(
     mode = st.radio(
         "Knowledge graph view",
         options=[GRAPH_VIEW_QUESTION, GRAPH_VIEW_EXPLORE],
+        format_func=lambda value: _VIEW_LABELS.get(value, value),
         horizontal=True,
         key="graph_view_mode",
         help=(
-            "Question subgraph shows only retrieved evidence and its persisted links. "
-            "Explore graph searches the whole persisted graph in bounded pieces."
+            "This question shows the evidence you just retrieved and its saved links. "
+            "Explore graph searches the wider knowledge graph in small, bounded steps."
         ),
     )
 
@@ -91,15 +97,15 @@ def render_graph_panel(
         return
 
     if retrieval is None:
-        st.info("Run a search to explore the Article–Chunk–Entity subgraph.")
+        st.info("Run a search to see how its evidence connects in the knowledge graph.")
         return
     if graph_error:
         st.warning(graph_error, icon="⚠️")
         return
     if subgraph is None or subgraph.is_empty:
         st.info(
-            "No persisted relationships were found for this result set. Switch to "
-            "**Explore graph** to search the knowledge graph directly."
+            "No saved relationships were found for this result. Switch to **Explore graph** "
+            "to search the knowledge graph directly."
         )
         return
 

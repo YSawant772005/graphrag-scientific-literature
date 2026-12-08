@@ -135,7 +135,8 @@ def test_ollama_reachability_probe_uses_configured_endpoint() -> None:
     def probe(host: str, port: int, timeout: float) -> None:
         calls.append((host, port, timeout))
 
-    status = check_provider_availability(get_settings(), probe=probe)
+    settings = get_settings().model_copy(update={"llm": LLMSettings(provider="ollama")})
+    status = check_provider_availability(settings, probe=probe)
     assert status.available is True
     assert calls == [("localhost", 11434, 1.0)]
     assert "reachable" in status.message
@@ -145,7 +146,8 @@ def test_unreachable_provider_is_reported() -> None:
     def probe(host: str, port: int, timeout: float) -> None:
         raise OSError("refused")
 
-    status = check_provider_availability(get_settings(), probe=probe)
+    settings = get_settings().model_copy(update={"llm": LLMSettings(provider="ollama")})
+    status = check_provider_availability(settings, probe=probe)
     assert status.available is False
     assert "not reachable" in status.message
     assert "ollama" in status.message.lower()
@@ -381,3 +383,43 @@ def test_neo4j_status_does_not_expose_uri_credentials() -> None:
     assert "secret" not in status.message
     assert "hidden" not in status.message
     assert "/database" not in status.message
+
+
+def test_ollama_cloud_availability_uses_bearer_auth_and_requires_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    no_key = get_settings().model_copy(
+        update={
+            "llm": LLMSettings(
+                provider="ollama",
+                ollama_base_url="https://ollama.com",
+                ollama_model="gemma4:31b",
+                api_key=None,
+            )
+        }
+    )
+    missing = check_provider_availability(no_key)
+    assert missing.available is False
+    assert "OLLAMA_API_KEY" in missing.message
+
+    seen_headers: list[tuple[str, str | None]] = []
+
+    def fake_urlopen(request: object, *, timeout: float) -> _ProviderResponse:
+        _ = timeout
+        seen_headers.append((request.full_url, request.get_header("Authorization")))
+        return _ProviderResponse({"models": [{"name": "gemma4:31b"}]})
+
+    monkeypatch.setattr("app.services.generation_service.urlopen", fake_urlopen)
+    with_key = get_settings().model_copy(
+        update={
+            "llm": LLMSettings(
+                provider="ollama",
+                ollama_base_url="https://ollama.com",
+                ollama_model="gemma4:31b",
+                api_key=SecretStr("cloud-key"),
+            )
+        }
+    )
+    ok = check_provider_availability(with_key)
+    assert ok.available is True
+    assert seen_headers == [("https://ollama.com/api/tags", "Bearer cloud-key")]

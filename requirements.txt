@@ -1,0 +1,9 @@
+pydantic>=2.10,<3
+pydantic-settings>=2.16,<3
+python-dotenv>=1.0,<2
+numpy>=1.26,<2
+sentence-transformers>=3,<6
+neo4j>=5.20,<7
+streamlit>=1.30,<2
+networkx>=3,<4
+plotly>=5.20,<7

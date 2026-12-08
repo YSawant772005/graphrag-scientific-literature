@@ -63,8 +63,8 @@ def test_generation_failure_preserves_evidence_and_offers_retry(
     retry_requested = answer_panel.render_answer(generation, retrieval)
 
     assert retry_requested is True
-    assert any("timed out" in message for _, message in messages)
-    assert any("Provider: ollama" in message for _, message in messages)
+    assert any("temporarily unavailable" in message for _, message in messages)
+    assert not any("Provider:" in message for _, message in messages)
     assert not any(kind == "answer" for kind, _ in messages)
 
 

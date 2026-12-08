@@ -18,6 +18,14 @@ EXAMPLE_QUESTIONS: tuple[str, ...] = (
     "How does sleep duration relate to hypertension in middle-aged adults?",
 )
 
+_QUICK_TOPICS: tuple[tuple[str, str], ...] = (
+    ("Statins & mortality", EXAMPLE_QUESTIONS[0]),
+    ("Exercise & diabetes", EXAMPLE_QUESTIONS[1]),
+    ("CBT for insomnia", EXAMPLE_QUESTIONS[2]),
+    ("Vitamin D & infection", EXAMPLE_QUESTIONS[3]),
+    ("Sleep & hypertension", EXAMPLE_QUESTIONS[4]),
+)
+
 
 @dataclass(frozen=True)
 class QuerySubmission:
@@ -51,63 +59,88 @@ def build_query_submission(
     )
 
 
+def _select_example_question(question: str) -> None:
+    """Populate the question input before widget instantiation on rerun."""
+    st.session_state["question_text"] = question
+    st.session_state["question_revision"] = int(st.session_state.get("question_revision") or 0) + 1
+
+
 def render_retrieval_configuration() -> RetrievalOptions:
-    """Render compact sidebar retrieval controls with vector-only as default."""
-    st.subheader("Retrieval")
+    """Render compact sidebar retrieval controls with semantic search as default."""
+    st.subheader("Search settings")
     mode = st.radio(
-        "Strategy",
+        "Search strategy",
         options=list(MODE_LABELS),
         format_func=lambda key: MODE_LABELS[key],
         key="retrieval_mode",
-        help="Vector-only is the recommended default (Phase 4.2 MRR 0.965).",
+        help="Semantic search delivers the most accurate study matching.",
     )
     top_k = st.slider(
-        "Passages (top-k)",
+        "Passages to inspect",
         min_value=MIN_TOP_K,
         max_value=MAX_TOP_K,
         key="top_k",
     )
     if mode == "graph":
-        st.warning("Experimental mode: may displace stronger vector results.", icon="⚠️")
+        st.caption(
+            "Graph-expanded mode adds related concept links and is best used alongside "
+            "semantic comparison."
+        )
     return RetrievalOptions(mode=mode, top_k=top_k)
 
 
 def render_query_form() -> QuerySubmission | None:
-    """Render a clean search bar with advanced options tucked into a popover."""
+    """Render an approachable search workspace with one-click sample topics."""
+    st.markdown('<p class="sg-section-kicker">Try a sample topic</p>', unsafe_allow_html=True)
+    topic_cols = st.columns(len(_QUICK_TOPICS), gap="small")
+    for idx, (label, question) in enumerate(_QUICK_TOPICS):
+        topic_cols[idx].button(
+            label,
+            key=f"quick-topic-{idx}",
+            width="stretch",
+            help=question,
+            on_click=_select_example_question,
+            args=(question,),
+        )
+
     query_default = str(st.session_state.get("question_text", ""))
+    revision = int(st.session_state.get("question_revision") or 0)
     with st.form("question_form", border=True):
         query = st.text_area(
             "Scientific question",
             value=query_default,
-            height=82,
+            key=f"question_input_{revision}",
+            height=96,
             label_visibility="collapsed",
             placeholder=(
-                "Ask a scientific question (e.g. Does exercise improve glycaemic control "
-                "in type 2 diabetes?)"
+                "Ask a biomedical question — e.g. Does regular exercise improve glycaemic "
+                "control in adults with type 2 diabetes?"
             ),
         )
-        bar_cols = st.columns([1.4, 1.2, 1.0])
+        bar_cols = st.columns([3.1, 1.25, 1.05], vertical_alignment="center")
         generate_answer = bar_cols[0].checkbox(
-            "Generate verified answer",
+            "Include verified AI summary",
             value=True,
-            help="Uncheck to search literature and graph only.",
+            help="Uncheck to browse only matching PubMed passages and the topic graph.",
         )
-        with bar_cols[1].popover("Options & examples", width="stretch"):
+        with bar_cols[1].popover("More options", width="stretch"):
             example = st.selectbox(
-                "Load an example question",
+                "Choose a sample question",
                 options=("(choose an example)", *EXAMPLE_QUESTIONS),
                 index=0,
-                help="Used automatically if the question box is empty.",
+                help="Used automatically if the question box is blank.",
             )
             compare_strategies = st.checkbox(
-                "Compare vector vs graph",
+                "Compare search strategies",
                 value=False,
                 key="compare_strategies",
+                help="View semantic and graph-expanded results side by side.",
             )
             decompose_query = st.checkbox(
-                "Decompose complex query",
+                "Split multi-part questions",
                 value=False,
                 key="decompose_query",
+                help="Break complex questions into focused subquestions before searching.",
             )
         submitted = bar_cols[2].form_submit_button(
             "Search",
@@ -128,7 +161,7 @@ def render_query_form() -> QuerySubmission | None:
     if submission is None:
         st.session_state["question_text"] = ""
         clear_results(st.session_state)
-        st.warning("Enter a scientific question or pick an example under Options.")
+        st.warning("Enter a biomedical question or pick one of the sample topics above.")
         return None
 
     st.session_state["question_text"] = submission.query

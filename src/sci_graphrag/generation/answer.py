@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from sci_graphrag.config import Settings, get_settings
@@ -28,6 +29,8 @@ _ARTICLE_REFERENCE = re.compile(
 )
 _CHUNK_REFERENCE = re.compile(r"\b\d+:semantic:\d+\b")
 _NUMBERED_REFERENCE = re.compile(r"(?<!\w)\[\s*\d+\s*\](?!\w)")
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_GEMMA_THOUGHT_BLOCK = re.compile(r"<\|channel>thought\b.*?<channel\|>", re.DOTALL | re.IGNORECASE)
 _UNCITED_INSUFFICIENCY = re.compile(
     r"^(?:the )?(?:(?:retrieved|provided|available|supplied) )?evidence "
     r"(?:is|was) insufficient "
@@ -143,13 +146,32 @@ class AnswerGenerator:
             raise GenerationConfigurationError(
                 "OpenAI generation requires OPENAI_API_KEY or GRAPHRAG_LLM__API_KEY."
             )
+        if self.settings.llm.provider == "ollama" and self.settings.llm.api_key is None:
+            host = (urlsplit(self.settings.llm.ollama_base_url).hostname or "").casefold()
+            if host in {"ollama.com", "www.ollama.com"}:
+                raise GenerationConfigurationError(
+                    "Ollama Cloud requires OLLAMA_API_KEY or GRAPHRAG_LLM__API_KEY."
+                )
         return self.settings.llm.provider, self._model_for_provider()
 
     def _endpoint_and_headers(self) -> tuple[str, dict[str, str]]:
         llm = self.settings.llm
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "sci-graphrag/0.1",
+        }
         if llm.provider == "ollama":
-            return llm.ollama_base_url.rstrip("/") + "/api/chat", headers
+            base_url = llm.ollama_base_url.rstrip("/")
+            host = (urlsplit(base_url).hostname or "").casefold()
+            if host in {"ollama.com", "www.ollama.com"} and llm.api_key is None:
+                raise GenerationConfigurationError(
+                    "Ollama Cloud requires OLLAMA_API_KEY or GRAPHRAG_LLM__API_KEY."
+                )
+            if llm.api_key is not None:
+                headers["Authorization"] = f"Bearer {llm.api_key.get_secret_value()}"
+            chat_url = base_url + "/chat" if base_url.endswith("/api") else base_url + "/api/chat"
+            return chat_url, headers
         if llm.provider == "openai":
             if llm.api_key is None:
                 raise GenerationConfigurationError(
@@ -176,7 +198,7 @@ class AnswerGenerator:
     ) -> dict[str, Any]:
         llm = self.settings.llm
         if llm.provider == "ollama":
-            return {
+            payload: dict[str, Any] = {
                 "model": model,
                 "messages": messages,
                 "stream": False,
@@ -187,6 +209,9 @@ class AnswerGenerator:
                     "num_ctx": llm.context_window_tokens,
                 },
             }
+            if model.casefold().startswith(("qwen3", "gemma4")):
+                payload["think"] = False
+            return payload
         return {
             "model": model,
             "messages": messages,
@@ -384,6 +409,12 @@ class AnswerGenerator:
             tuple(included_items),
         )
 
+    @staticmethod
+    def _strip_reasoning_blocks(content: str) -> str:
+        cleaned = _THINK_BLOCK.sub("", content)
+        cleaned = _GEMMA_THOUGHT_BLOCK.sub("", cleaned)
+        return cleaned.strip()
+
     def generate_json(self, messages: list[dict[str, str]]) -> Mapping[str, Any]:
         """Request a JSON object using the configured provider, without fallback."""
         _, model = self._provider_and_model()
@@ -395,7 +426,7 @@ class AnswerGenerator:
             raise GenerationConfigurationError(
                 "The configured context window cannot fit the JSON-generation prompt."
             )
-        content = self._request(messages, model)
+        content = self._strip_reasoning_blocks(self._request(messages, model))
         try:
             payload = json.loads(content)
         except json.JSONDecodeError as exc:
@@ -669,7 +700,7 @@ class AnswerGenerator:
             article_titles,
             claim_level=should_verify,
         )
-        content = self._request(messages, model)
+        content = self._strip_reasoning_blocks(self._request(messages, model))
         parsed = self._parse_answer(
             content,
             included_items,

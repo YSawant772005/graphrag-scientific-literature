@@ -19,7 +19,7 @@ from sci_graphrag.retrieval import RetrievalError, RetrievalResult, RetrievedChu
 RetrievalMode = Literal["vector", "graph"]
 
 MODE_LABELS: dict[RetrievalMode, str] = {
-    "vector": "Vector-only (recommended)",
+    "vector": "Semantic search (recommended)",
     "graph": "Graph-expanded (experimental)",
 }
 MAX_QUERY_LENGTH = 2_000

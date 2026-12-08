@@ -20,7 +20,7 @@ from app.visualization.graph_view import short_label
 
 _SEARCH_KIND_LABELS = {
     "article": "Article titles",
-    "chunk": "Chunk ID prefixes",
+    "chunk": "Passage IDs",
     "entity": "Entity names",
 }
 
@@ -48,6 +48,9 @@ def _clear_explorer(
     st.session_state[revision_key] = int(st.session_state.get(revision_key) or 0) + 1
 
 
+_KIND_NAMES = {"article": "Article", "chunk": "Passage", "entity": "Entity"}
+
+
 def _result_label(node: GraphNode) -> str:
     detail = short_label(
         node.kind,
@@ -55,7 +58,7 @@ def _result_label(node: GraphNode) -> str:
         chunk_text=node.chunk_text,
         limit=52,
     )
-    return f"{node.kind.title()}: {detail}"
+    return f"{_KIND_NAMES.get(node.kind, node.kind.title())}: {detail}"
 
 
 def _load_neighbourhood(
@@ -82,13 +85,13 @@ def _load_neighbourhood(
     st.session_state[revision_key] = int(st.session_state.get(revision_key) or 0) + 1
     if neighborhood.edge_count == 0:
         st.session_state[message_key] = (
-            "This node has no persisted relationship within the bounded view. "
-            "It is shown alone rather than connected to invented edges."
+            "This node has no saved relationship in the current view. It is shown alone "
+            "rather than connected with invented links."
         )
     else:
         st.session_state[message_key] = (
             f"Loaded {neighborhood.node_count} node(s) and "
-            f"{neighborhood.edge_count} persisted relationship(s) for this node."
+            f"{neighborhood.edge_count} saved relationship(s) for this node."
         )
     remember_graph_nodes(st.session_state, neighborhood.nodes)
 
@@ -96,9 +99,9 @@ def _load_neighbourhood(
 def render_graph_explorer(graph_service: GraphService | None) -> None:
     """Render search, bounded neighbourhood loading, and graph inspection."""
     st.caption(
-        "General explorer. Search any Article title, Entity name, or Chunk-ID prefix, then "
-        "load only that node's persisted one-hop neighbourhood. The full graph is never "
-        "rendered. Absence of an edge is not evidence of absence in the literature."
+        "Search an article title, entity, or passage ID, then open only that node's saved "
+        "direct connections. The full graph is never loaded. A missing link is not evidence "
+        "of absence in the literature."
     )
 
     subgraph_key = "graph_explore_subgraph"
@@ -122,21 +125,21 @@ def render_graph_explorer(graph_service: GraphService | None) -> None:
 
     if graph_service is None:
         st.warning(
-            "Graph exploration requires a Neo4j connection. Retrieval evidence remains "
-            "available without it.",
+            "The knowledge graph is unavailable right now. Retrieved evidence is still "
+            "available.",
             icon="⚠️",
         )
         return
 
     with st.form("graph_explore_search_form", clear_on_submit=False):
-        search_columns = st.columns([2.4, 1.6, 0.85])
+        search_columns = st.columns([2.4, 1.5, 0.85])
         query = search_columns[0].text_input(
-            "Search the graph",
+            "Search the knowledge graph",
             key="graph_explore_search_term",
-            placeholder="e.g. vaccine, PMID title text, or 1571683:semantic",
+            placeholder="e.g. vaccine, diabetes, or 1571683:semantic",
             help=(
-                "Article titles and Entity names use a case-insensitive contains match. "
-                "Chunk search matches the beginning of a persisted Chunk ID."
+                "Article titles and entity names use a case-insensitive contains match. "
+                "Passage search matches the beginning of a saved passage ID."
             ),
         )
         search_kinds = search_columns[1].multiselect(
@@ -176,13 +179,13 @@ def render_graph_explorer(graph_service: GraphService | None) -> None:
     results = st.session_state.get(results_key)
     if results is None:
         st.info(
-            "Start with a search above. Loading a match shows only its persisted immediate "
-            "neighbours."
+            "Start with a search above. Opening a match shows only its saved direct "
+            "connections."
         )
     elif not results:
         st.info(
-            f"No Article, Chunk, or Entity matched {st.session_state.get(query_key)!r} in the "
-            "selected search scope."
+            f"No article, passage, or entity matched {st.session_state.get(query_key)!r} in "
+            "the selected search scope."
         )
     else:
         results_by_id = {node.node_id: node for node in results}
@@ -204,7 +207,7 @@ def render_graph_explorer(graph_service: GraphService | None) -> None:
             key=result_key,
         )
         load_clicked = result_columns[1].button(
-            "Load neighbourhood",
+            "Show connections",
             key="graph_explore_load",
             width="stretch",
             type="primary",
@@ -233,8 +236,8 @@ def render_graph_explorer(graph_service: GraphService | None) -> None:
             graph_service=graph_service,
             expansion_state_key=subgraph_key,
             caption=(
-                "General exploration view. Every edge is a persisted Neo4j relationship; "
-                "the view does not imply that any displayed path proves a scientific claim."
+                "General exploration view. Every link is a saved graph relationship; a "
+                "displayed path does not by itself prove a scientific claim."
             ),
         )
         st.button(

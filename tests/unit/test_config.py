@@ -203,3 +203,20 @@ def test_inconsistent_corpus_sizes_are_rejected(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(ValidationError, match="total_corpus_size"):
         reload_settings()
+
+
+def test_ollama_api_key_alias_loads_for_ollama_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GRAPHRAG_LLM__PROVIDER", "ollama")
+    monkeypatch.setenv("GRAPHRAG_LLM__OLLAMA_BASE_URL", "https://ollama.com")
+    monkeypatch.setenv("GRAPHRAG_LLM__OLLAMA_MODEL", "gemma4:31b")
+    monkeypatch.setenv("OLLAMA_API_KEY", "ollama-cloud-test-key")
+
+    settings = reload_settings()
+
+    assert settings.llm.provider == "ollama"
+    assert settings.llm.ollama_base_url == "https://ollama.com"
+    assert settings.llm.ollama_model == "gemma4:31b"
+    assert settings.llm.api_key is not None
+    assert settings.llm.api_key.get_secret_value() == "ollama-cloud-test-key"

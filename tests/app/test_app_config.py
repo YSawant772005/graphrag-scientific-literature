@@ -14,7 +14,7 @@ def test_default_retrieval_is_vector_only() -> None:
     assert options.top_k == 5
     assert options.expand_graph is False
     assert options.is_experimental is False
-    assert "Vector-only" in options.label
+    assert "Semantic search" in options.label
 
 
 def test_graph_option_is_experimental_and_enables_expansion() -> None:
@@ -52,3 +52,22 @@ def test_safe_endpoint_removes_credentials_path_and_query() -> None:
 @pytest.mark.parametrize("endpoint", ["localhost:11434", "http://host:99999", "not a url"])
 def test_safe_endpoint_does_not_echo_invalid_configuration(endpoint: str) -> None:
     assert safe_endpoint(endpoint) == "Invalid endpoint"
+
+
+def test_flatten_streamlit_secrets_maps_sections_and_top_level_keys() -> None:
+    from app.utils.config import _flatten_secrets
+
+    flattened = _flatten_secrets(
+        {
+            "OLLAMA_API_KEY": "secret-ollama",
+            "NEO4J_PASSWORD": "secret-neo4j",
+            "graph": {"uri": "neo4j+s://example.databases.neo4j.io"},
+            "llm": {"provider": "ollama", "ollama_model": "gemma4:31b"},
+        }
+    )
+
+    assert flattened["OLLAMA_API_KEY"] == "secret-ollama"
+    assert flattened["NEO4J_PASSWORD"] == "secret-neo4j"
+    assert flattened["GRAPHRAG_GRAPH__URI"] == "neo4j+s://example.databases.neo4j.io"
+    assert flattened["GRAPHRAG_LLM__PROVIDER"] == "ollama"
+    assert flattened["GRAPHRAG_LLM__OLLAMA_MODEL"] == "gemma4:31b"

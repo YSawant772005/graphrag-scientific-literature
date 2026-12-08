@@ -25,11 +25,12 @@ from app.visualization.graph_view import (
 )
 from sci_graphrag.retrieval.graph_reranking import compute_local_subgraph_centrality
 
-_KIND_LABELS = {"article": "Article (blue)", "chunk": "Chunk (green)", "entity": "Entity (orange)"}
+_KIND_NAMES = {"article": "Article", "chunk": "Passage", "entity": "Entity"}
+_KIND_LABELS = {"article": "Articles", "chunk": "Passages", "entity": "Entities"}
 _RELATIONSHIP_LABELS = {
-    "HAS_CHUNK": "HAS_CHUNK (solid)",
-    "MENTIONS": "MENTIONS (dotted)",
-    "SEMANTIC_SIMILAR": "SEMANTIC_SIMILAR (dash-dot)",
+    "HAS_CHUNK": "Article contains passage",
+    "MENTIONS": "Passage mentions entity",
+    "SEMANTIC_SIMILAR": "Similar passages",
 }
 
 
@@ -70,7 +71,7 @@ def _node_option_label(node: GraphNode | None) -> str:
         chunk_text=node.chunk_text,
         limit=42,
     )
-    return f"{node.kind.title()}: {label}"
+    return f"{_KIND_NAMES.get(node.kind, node.kind.title())}: {label}"
 
 
 def _incident_edges(subgraph: GraphSubgraph, node_id: str) -> list[tuple[str, str, str]]:
@@ -106,11 +107,11 @@ def _render_node_inspection(
 ) -> None:
     nodes_by_id = {item.node_id: item for item in subgraph.nodes}
     node_in_view = node.node_id in nodes_by_id
-    st.markdown(f"**{node.kind.title()}** · {node.label}")
+    st.markdown(f"**{_KIND_NAMES.get(node.kind, node.kind.title())}** · {node.label}")
     if not node_in_view:
         st.info(
-            "This node is outside the current visible subgraph. Expand its neighbourhood to "
-            "add only its persisted links.",
+            "This node is outside the current visible graph. Expand its connections to add "
+            "only its saved links.",
             icon="ℹ️",
         )
 
@@ -132,7 +133,7 @@ def _render_node_inspection(
         if parent and parent.article_title:
             st.caption(f"Parent article: {parent.article_title}")
         if node.article_id:
-            st.caption(f"PMID {node.article_id.removeprefix('pmid:')} · Chunk `{node.chunk_id}`")
+            st.caption(f"PMID {node.article_id.removeprefix('pmid:')}")
         if node.chunk_text:
             st.write(node.chunk_text)
         elif node.detail:
@@ -146,9 +147,9 @@ def _render_node_inspection(
             if edge.target == node.node_id and edge.relationship == "MENTIONS"
         )
         st.caption(
-            f"{mentions} mention relationship(s) in this bounded view."
+            f"{mentions} mention link(s) in this view."
             if mentions
-            else "No mention relationship in the current filters."
+            else "No mention link matches the current filters."
         )
 
     incident = _incident_edges(subgraph, node.node_id)
@@ -168,13 +169,13 @@ def _render_node_inspection(
         graph_service is not None
         and expansion_state_key is not None
         and action_columns[0].button(
-            "Expand immediate neighbourhood",
+            "Show connections",
             key=f"{key_prefix}_expand",
             width="stretch",
-            help="Load only this node's persisted one-hop relationships.",
+            help="Load only this node's saved one-hop relationships.",
         )
     ):
-        with st.spinner("Loading the persisted neighbourhood…"):
+        with st.spinner("Loading connections…"):
             try:
                 neighborhood = graph_service.expand_node(
                     node, max_neighbors=MAX_EXPANSION_NEIGHBORS
@@ -191,11 +192,11 @@ def _render_node_inspection(
                 added = max(0, len(merged.nodes) - before)
                 if neighborhood.edge_count == 0:
                     st.session_state[f"{key_prefix}_expand_message"] = (
-                        "No persisted relationships were found for this node."
+                        "No saved relationships were found for this node."
                     )
                 else:
                     st.session_state[f"{key_prefix}_expand_message"] = (
-                        f"Added {added} node(s) and {neighborhood.edge_count} persisted "
+                        f"Added {added} node(s) and {neighborhood.edge_count} saved "
                         "relationship(s) from the immediate neighbourhood."
                     )
                 st.session_state[expand_error_key] = None
@@ -219,7 +220,7 @@ def _render_node_inspection(
 
 
 def _render_data_tables(subgraph: GraphSubgraph) -> None:
-    with st.expander("Graph data tables", expanded=False):
+    with st.expander("Node and link data", expanded=False):
         chunk_entities: dict[str, list[str]] = {
             node.node_id.removeprefix("chunk:"): []
             for node in subgraph.nodes
@@ -261,7 +262,7 @@ def _render_data_tables(subgraph: GraphSubgraph) -> None:
             hide_index=True,
             width="stretch",
         )
-        st.markdown("**Relationships**")
+        st.markdown("**Links**")
         st.dataframe(
             [
                 {
@@ -315,16 +316,16 @@ def render_graph_workspace(
     if caption:
         st.caption(caption)
 
-    filter_columns = st.columns([1.35, 1.45, 0.8])
+    filter_columns = st.columns([1.15, 1.7, 0.75])
     kinds = filter_columns[0].multiselect(
-        "Node types",
+        "Show types",
         options=list(NODE_KINDS),
         default=list(NODE_KINDS),
         format_func=lambda value: _KIND_LABELS.get(value, value),
         key=kinds_key,
     )
     relationships = filter_columns[1].multiselect(
-        "Relationships",
+        "Show links",
         options=list(RELATIONSHIPS),
         default=list(RELATIONSHIPS),
         format_func=lambda value: _RELATIONSHIP_LABELS.get(value, value),
@@ -351,11 +352,11 @@ def render_graph_workspace(
 
     action_columns = st.columns([2.2, 0.72, 0.72, 0.9])
     choice = action_columns[0].selectbox(
-        "Inspect node",
+        "Inspect a node",
         options=options,
         format_func=lambda node_id: _node_option_label(nodes_by_id.get(node_id)),
         key=focus_key,
-        help="Choose a node, or click a node in the chart.",
+        help="Choose a node here, or click one in the graph.",
     )
     if choice != st.session_state.get(selected_key):
         st.session_state[selected_key] = choice
@@ -392,19 +393,19 @@ def render_graph_workspace(
         relationships=relationships,
     )
     if filtered.is_empty:
-        st.info("No nodes match the selected node-type filter.")
+        st.info("No nodes match the current type filter.")
         return
 
     if subgraph.truncated:
         st.warning(
-            "This graph view reached its bounded node/relationship limit. Narrow the "
-            "selection or expand one node at a time to inspect more.",
+            "This view reached its size limit. Narrow the selection or show one node's "
+            "connections at a time to inspect more.",
             icon="⚠️",
         )
 
     st.caption(
-        "Blue = Article · Green = Chunk · Orange = Entity. Labels are hidden by default; "
-        "hover a node for its details or select it to keep its label visible."
+        "Blue = Article · Green = Passage · Orange = Entity. Labels stay hidden until you "
+        "hover or select a node."
     )
 
     figure = create_figure(
@@ -442,16 +443,16 @@ def render_graph_workspace(
     isolated = isolated_node_ids(filtered)
     if isolated:
         st.caption(
-            f"{len(isolated)} visible node(s) have no persisted relationship under the "
-            "current filters. They are retained rather than hidden; widen the node-type or "
-            "relationship filters to inspect their links."
+            f"{len(isolated)} visible node(s) have no saved relationship under the current "
+            "filters. They are kept rather than hidden; widen the type or link filters to "
+            "inspect their connections."
         )
 
     with st.container(border=True):
         if selected_node is None:
             st.caption(
-                "Select a node from the chart or the inspection list to view its identifiers, "
-                "passage text, and persisted relationships."
+                "Select a node in the graph or the list above to view its passage text, "
+                "identifiers, and saved connections."
             )
         else:
             _render_node_inspection(

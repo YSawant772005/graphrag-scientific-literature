@@ -158,11 +158,22 @@ def check_provider_availability(
             message=f"{provider.title()} endpoint is reachable at {display_endpoint}.",
         )
 
-    headers: dict[str, str] = {}
-    if provider in {"openai", "tgi"} and settings.llm.api_key is not None:
+    if provider == "ollama" and host.casefold() in {"ollama.com", "www.ollama.com"}:
+        if settings.llm.api_key is None:
+            return ProviderStatus(
+                available=False,
+                provider=provider,
+                model=model,
+                endpoint=display_endpoint,
+                message="Ollama Cloud requires OLLAMA_API_KEY or GRAPHRAG_LLM__API_KEY.",
+            )
+
+    headers: dict[str, str] = {"User-Agent": "sci-graphrag/0.1"}
+    if settings.llm.api_key is not None:
         headers["Authorization"] = f"Bearer {settings.llm.api_key.get_secret_value()}"
     if provider == "ollama":
-        check_url = endpoint.rstrip("/") + "/api/tags"
+        base_url = endpoint.rstrip("/")
+        check_url = base_url + "/tags" if base_url.endswith("/api") else base_url + "/api/tags"
     elif provider == "openai":
         base_url = endpoint.rstrip("/")
         if not base_url.endswith("/v1"):

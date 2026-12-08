@@ -15,8 +15,10 @@ import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+SRC_ROOT = PROJECT_ROOT / "src"
+for _path in (str(PROJECT_ROOT), str(SRC_ROOT)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 import streamlit as st
 
@@ -32,14 +34,9 @@ from app.components.query_form import (
     render_query_form,
     render_retrieval_configuration,
 )
-from app.components.status import render_service_status
 from app.services.generation_service import (
-    GenerationError,
     GenerationOutcome,
     GenerationService,
-    ProviderStatus,
-    check_provider_availability,
-    provider_endpoint,
     provider_model,
 )
 from app.services.graph_service import GraphService, GraphServiceError, GraphSubgraph
@@ -58,8 +55,8 @@ from app.services.retrieval_service import (
     RetrievalServiceError,
     merge_retrieval_outcomes,
 )
-from app.services.runtime import AppRuntime, Neo4jStatus, create_runtime, probe_neo4j
-from app.utils.config import AppConfigurationError, load_settings, safe_endpoint
+from app.services.runtime import AppRuntime, create_runtime
+from app.utils.config import AppConfigurationError, load_settings
 from app.utils.formatting import article_titles_from_subgraph
 from app.utils.state import (
     clear_results,
@@ -69,6 +66,7 @@ from app.utils.state import (
     store_search_results,
 )
 from sci_graphrag.config import Settings
+from sci_graphrag.generation import GenerationError
 from sci_graphrag.graph.neo4j import Neo4jConnectionError
 from sci_graphrag.logging import configure_logging
 
@@ -77,14 +75,22 @@ PAGE_TITLE = "GraphRAG for Scientific Literature"
 
 _CSS = """
 <style>
+  [data-testid="stDeployButton"],
+  #MainMenu,
+  footer {
+      display: none !important;
+  }
+  [data-testid="stHeader"] {
+      background: transparent !important;
+  }
   .block-container {
-      padding-top: 1.4rem;
-      padding-bottom: 2.5rem;
-      max-width: 1380px;
+      padding-top: 1.1rem;
+      padding-bottom: 3rem;
+      max-width: 1360px;
   }
   [data-testid="stSidebar"] {
-      background: #0F172A;
-      border-right: 1px solid #1E293B;
+      background: #0D1322;
+      border-right: 1px solid rgba(148, 163, 184, 0.14);
   }
   [data-testid="stSidebar"] * {
       color: #E2E8F0;
@@ -94,78 +100,141 @@ _CSS = """
       color: #94A3B8 !important;
   }
   .sg-hero {
-      background: linear-gradient(135deg, #0F172A 0%, #13213C 60%, #0F293A 100%);
-      border: 1px solid #1E293B;
-      border-radius: 14px;
-      padding: 1.25rem 1.5rem;
-      margin-bottom: 1rem;
+      background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.14), transparent 48%),
+                  linear-gradient(135deg, #0F172A 0%, #131F38 58%, #0E2439 100%);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: 16px;
+      padding: 1.35rem 1.65rem;
+      margin-bottom: 1.15rem;
+      box-shadow: 0 10px 30px rgba(2, 6, 23, 0.35);
   }
   .sg-hero-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      gap: 0.5rem;
-      margin-bottom: 0.5rem;
+      gap: 0.6rem;
+      margin-bottom: 0.55rem;
   }
   .sg-badge {
       font-size: 0.72rem;
       font-weight: 700;
       letter-spacing: 0.08em;
+      text-transform: uppercase;
       color: #38BDF8;
       background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.3);
-      padding: 0.2rem 0.6rem;
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      padding: 0.24rem 0.68rem;
       border-radius: 999px;
   }
   .sg-pills {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.4rem;
+      gap: 0.45rem;
   }
   .sg-pill {
       font-size: 0.75rem;
       color: #CBD5E1;
-      background: rgba(30, 41, 59, 0.9);
-      border: 1px solid #334155;
-      padding: 0.18rem 0.55rem;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 0.2rem 0.62rem;
       border-radius: 999px;
   }
   .sg-hero-title {
       margin: 0.1rem 0 0.35rem 0;
-      font-size: 1.85rem;
+      font-size: 1.9rem;
       font-weight: 700;
+      letter-spacing: -0.02em;
       color: #F8FAFC !important;
       line-height: 1.2;
   }
   .sg-hero-sub {
       margin: 0;
-      font-size: 0.95rem;
+      font-size: 0.96rem;
       color: #CBD5E1;
+      line-height: 1.5;
+  }
+  .sg-section-kicker {
+      margin: 0 0 0.4rem 0;
+      font-size: 0.76rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #94A3B8;
   }
   .sg-feature-card {
-      background: #0F172A;
-      border: 1px solid #1E293B;
-      border-radius: 12px;
-      padding: 1rem 1.15rem;
+      background: linear-gradient(180deg, rgba(17, 24, 39, 0.92), rgba(15, 23, 42, 0.92));
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 14px;
+      padding: 1.1rem 1.25rem;
       height: 100%;
+  }
+  .sg-feature-icon {
+      display: inline-block;
+      font-size: 1.1rem;
+      margin-bottom: 0.45rem;
   }
   .sg-feature-card h4 {
       margin: 0 0 0.35rem 0;
       color: #F8FAFC !important;
-      font-size: 1rem;
+      font-size: 0.98rem;
+      font-weight: 600;
   }
   .sg-feature-card p {
       margin: 0;
       color: #94A3B8;
+      font-size: 0.87rem;
+      line-height: 1.5;
+  }
+  .sg-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: 0.45rem;
+  }
+  .sg-chip {
+      font-size: 0.74rem;
+      color: #BAE6FD;
+      background: rgba(14, 116, 144, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      padding: 0.14rem 0.52rem;
+      border-radius: 999px;
+  }
+  .sg-chip-muted {
+      color: #94A3B8;
+      background: rgba(30, 41, 59, 0.65);
+      border-color: rgba(148, 163, 184, 0.2);
+  }
+  .sg-results-summary {
+      background: rgba(17, 24, 39, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 12px;
+      padding: 0.65rem 1rem;
       font-size: 0.88rem;
-      line-height: 1.45;
+      color: #CBD5E1;
+  }
+  .sg-results-summary strong {
+      color: #F8FAFC;
+  }
+  [data-testid="stForm"] {
+      background: rgba(17, 24, 39, 0.72);
+      border-color: rgba(148, 163, 184, 0.18) !important;
+      border-radius: 14px !important;
+      padding: 0.95rem 1.05rem !important;
+  }
+  .stButton > button {
+      border-radius: 10px !important;
+      font-weight: 500 !important;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .stButton > button:hover {
+      border-color: rgba(56, 189, 248, 0.55) !important;
   }
   [data-testid="stMetric"] {
-      background: #0F172A;
-      border: 1px solid #1E293B;
-      border-radius: 10px;
-      padding: 0.65rem 0.85rem;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 12px;
+      padding: 0.7rem 0.9rem;
   }
   [data-testid="stMetricValue"] {
       font-size: 1.25rem;
@@ -185,77 +254,8 @@ def _cached_runtime() -> AppRuntime:
     return create_runtime(load_settings())
 
 
-@st.cache_data(ttl=30, show_spinner=False)
-def _cached_neo4j_status(uri: str, database: str) -> tuple[bool, str]:
-    """Cache the fast, TCP-only Neo4j reachability hint for 30 seconds."""
-    settings = load_settings()
-    graph = settings.graph.model_copy(update={"uri": uri, "database": database})
-    status = probe_neo4j(settings.model_copy(update={"graph": graph}))
-    return status.available, status.message
-
-
-@st.cache_data(ttl=30, show_spinner=False)
-def _cached_provider_status(
-    provider: str,
-    endpoint: str,
-    has_api_key: bool,
-    model: str,
-) -> tuple[bool, str]:
-    """Cache the non-generating provider reachability hint for 30 seconds."""
-    settings = load_settings()
-    model_fields = {
-        "ollama": "ollama_model",
-        "openai": "openai_model",
-        "tgi": "tgi_model",
-    }
-    endpoint_fields = {
-        "ollama": "ollama_base_url",
-        "openai": "openai_base_url",
-        "tgi": "tgi_base_url",
-    }
-    llm_updates = {
-        "provider": provider,
-        "api_key": settings.llm.api_key if has_api_key else None,
-    }
-    if provider in model_fields and provider in endpoint_fields:
-        llm_updates[model_fields[provider]] = model
-        llm_updates[endpoint_fields[provider]] = endpoint
-    status = check_provider_availability(
-        settings.model_copy(update={"llm": settings.llm.model_copy(update=llm_updates)})
-    )
-    return status.available, status.message
-
-
-def _current_neo4j_status(settings: Settings) -> Neo4jStatus:
-    available, message = _cached_neo4j_status(
-        safe_endpoint(settings.graph.uri),
-        settings.graph.database,
-    )
-    return Neo4jStatus(
-        available=available,
-        endpoint=safe_endpoint(settings.graph.uri),
-        message=message,
-    )
-
-
-def _current_provider_status(settings: Settings) -> ProviderStatus:
-    available, message = _cached_provider_status(
-        settings.llm.provider,
-        safe_endpoint(provider_endpoint(settings)),
-        settings.llm.api_key is not None,
-        provider_model(settings),
-    )
-    return ProviderStatus(
-        available=available,
-        provider=settings.llm.provider,
-        model=provider_model(settings),
-        endpoint=safe_endpoint(provider_endpoint(settings)),
-        message=message,
-    )
-
-
 def _graph_service() -> GraphService | None:
-    """Return the read-only graph service, or ``None`` when Neo4j is unavailable."""
+    """Return the read-only graph service, or ``None`` when unavailable."""
     try:
         return GraphService(_cached_runtime().connection)
     except Exception:
@@ -268,8 +268,8 @@ def _generation_disabled(settings: Settings) -> GenerationOutcome:
         answer=None,
         provider_available=True,
         message=(
-            "Answer generation was disabled for this search. Retrieved evidence is shown "
-            "on the right and can be used to generate an answer at any time."
+            "Summary synthesis was turned off for this search. Matching PubMed passages "
+            "are shown on the right."
         ),
         provider=settings.llm.provider,
         model=provider_model(settings),
@@ -373,8 +373,8 @@ def _run_search(
         LOGGER.exception("Application retrieval failed.")
         _cached_runtime.clear()
         message = (
-            "Neo4j is unavailable. Check that the database is running and credentials are "
-            "configured. Retrieved evidence cannot be shown without the graph database."
+            "The literature search service is temporarily unavailable. "
+            "Please try again in a moment."
         )
         store_search_error(st.session_state, message)
         st.error(message)
@@ -431,17 +431,49 @@ def _run_search(
 
 
 def _render_onboarding(settings: Settings) -> None:
-    st.caption(
-        "Enter a biomedical research question above (or choose an example under Options) "
-        "to retrieve PubMed abstracts, verify factual claims, and view the knowledge graph."
+    _ = settings
+    cols = st.columns(3, gap="medium")
+    cols[0].markdown(
+        """
+        <div class="sg-feature-card">
+            <span class="sg-feature-icon">🔍</span>
+            <h4>Direct PubMed Evidence</h4>
+            <p>
+                Retrieves relevant abstracts by semantic similarity and links directly to each
+                source study.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
+    cols[1].markdown(
+        """
+        <div class="sg-feature-card">
+            <span class="sg-feature-icon">✅</span>
+            <h4>Claim-Level Verification</h4>
+            <p>
+                Every generated finding is verified sentence by sentence against the retrieved
+                abstracts.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    cols[2].markdown(
+        """
+        <div class="sg-feature-card">
+            <span class="sg-feature-icon">🕸️</span>
+            <h4>Literature Knowledge Graph</h4>
+            <p>Visualize how retrieved studies, passages, and biomedical concepts connect.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
     if st.checkbox(
-        "Explore the knowledge graph without a question",
+        "Browse the knowledge graph without a search query",
         key="show_graph_explorer",
-        help=(
-            "Search bounded Article, Chunk, and Entity neighbourhoods directly. "
-            "No question, retrieval, or answer generation is required."
-        ),
+        help="Search articles, entities, or passages directly in the knowledge graph.",
     ):
         render_graph_explorer(_graph_service())
 
@@ -450,18 +482,15 @@ def _render_decomposition_notice(
     decomposition: QueryDecompositionResult | None,
     retrieval: RetrievalOutcome,
 ) -> None:
-    if decomposition is None:
+    _ = retrieval
+    if decomposition is None or not decomposition.used:
         return
-    if decomposition.used:
-        with st.expander(
-            f"Query decomposed into {len(decomposition.subquestions)} subquestions",
-            expanded=False,
-        ):
-            for subquestion in decomposition.subquestions:
-                st.markdown(f"- {subquestion}")
-    elif st.session_state.get("decompose_query"):
-        if "judged that" not in decomposition.message:
-            st.warning(decomposition.message)
+    with st.expander(
+        f"Searched across {len(decomposition.subquestions)} focused subquestions",
+        expanded=False,
+    ):
+        for subquestion in decomposition.subquestions:
+            st.markdown(f"- {subquestion}")
 
 
 def main() -> None:
@@ -485,10 +514,8 @@ def main() -> None:
     with st.sidebar:
         options = render_retrieval_configuration()
         st.divider()
-        render_service_status(_current_neo4j_status(settings), _current_provider_status(settings))
-        st.divider()
         history_slot = st.empty()
-        with st.expander("About & system limits", expanded=False):
+        with st.expander("About", expanded=False):
             render_about(settings)
 
     render_header(settings.app.name)
@@ -510,10 +537,12 @@ def main() -> None:
         _render_onboarding(settings)
         return
 
-    top_bar = st.columns([6.0, 1.0])
-    top_bar[0].caption(
-        f"Showing {len(retrieval.chunks)} retrieved passage(s) across "
-        f"{retrieval.article_count} article(s) ({retrieval.elapsed_seconds:.2f}s)"
+    top_bar = st.columns([6.0, 1.0], vertical_alignment="center")
+    top_bar[0].markdown(
+        f'<div class="sg-results-summary">Showing <strong>{len(retrieval.chunks)}</strong> '
+        f'matching passage(s) across <strong>{retrieval.article_count}</strong> PubMed '
+        f'article(s) · <span>{retrieval.elapsed_seconds:.2f}s</span></div>',
+        unsafe_allow_html=True,
     )
     top_bar[1].button(
         "Clear",

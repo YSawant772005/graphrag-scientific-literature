@@ -375,3 +375,83 @@ def test_json_generation_respects_configured_context_window(
 
     with pytest.raises(GenerationConfigurationError, match="context window"):
         AnswerGenerator(settings).generate_json([{"role": "user", "content": "question " * 2_000}])
+
+
+def test_ollama_qwen3_disables_thinking_for_fast_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, Any]] = []
+
+    def fake_urlopen(request: Any, *, timeout: float) -> FakeResponse:
+        _ = timeout
+        captured.append(json.loads(request.data))
+        return FakeResponse(
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "answer": "Evidence supports the finding.",
+                            "sufficient_evidence": True,
+                            "citation_chunk_ids": ["1:semantic:0000"],
+                        }
+                    )
+                }
+            }
+        )
+
+    monkeypatch.setattr("sci_graphrag.generation.answer.urlopen", fake_urlopen)
+    settings = _settings("ollama", api_key=None)
+    settings.llm.ollama_model = "qwen3:8b"
+
+    answer = AnswerGenerator(settings).generate("What is known?", [Evidence()])
+
+    assert captured[0]["model"] == "qwen3:8b"
+    assert captured[0]["think"] is False
+    assert answer.model == "qwen3:8b"
+
+
+def test_ollama_cloud_gemma4_uses_bearer_auth_and_strips_thought_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[tuple[Any, dict[str, Any]]] = []
+
+    def fake_urlopen(request: Any, *, timeout: float) -> FakeResponse:
+        _ = timeout
+        requests.append((request, json.loads(request.data)))
+        payload = json.dumps(
+            {
+                "answer": "Evidence supports the finding.",
+                "sufficient_evidence": True,
+                "citation_chunk_ids": ["1:semantic:0000"],
+            }
+        )
+        return FakeResponse(
+            {"message": {"content": f"<|channel>thought\nreasoning\n<channel|>{payload}"}}
+        )
+
+    monkeypatch.setattr("sci_graphrag.generation.answer.urlopen", fake_urlopen)
+    settings = _settings("ollama", api_key="ollama-cloud-secret")
+    settings.llm.ollama_base_url = "https://ollama.com"
+    settings.llm.ollama_model = "gemma4:31b"
+
+    answer = AnswerGenerator(settings).generate("What is known?", [Evidence()])
+
+    req, body = requests[0]
+    assert req.full_url == "https://ollama.com/api/chat"
+    assert req.get_header("Authorization") == "Bearer ollama-cloud-secret"
+    assert body["model"] == "gemma4:31b"
+    assert body["think"] is False
+    assert answer.model == "gemma4:31b"
+
+
+def test_ollama_cloud_requires_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "sci_graphrag.generation.answer.urlopen",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("should not call")),
+    )
+    settings = _settings("ollama", api_key=None)
+    settings.llm.ollama_base_url = "https://ollama.com"
+    settings.llm.ollama_model = "gemma4:31b"
+
+    with pytest.raises(GenerationConfigurationError, match="OLLAMA_API_KEY"):
+        AnswerGenerator(settings).generate("What is known?", [Evidence()])

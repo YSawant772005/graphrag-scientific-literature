@@ -193,6 +193,8 @@ class LLMSettings(BaseModel):
             return self
         if self.provider == "openai":
             self.api_key = _secret_from_env("OPENAI_API_KEY")
+        elif self.provider == "ollama":
+            self.api_key = _secret_from_env("OLLAMA_API_KEY")
         elif self.provider == "tgi":
             self.api_key = _secret_from_env("TGI_API_KEY")
         return self

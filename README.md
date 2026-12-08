@@ -302,13 +302,14 @@ The default image is `neo4j:2026.10.2`, with APOC `2026.10.2` and GDS `2026.10`.
 
 ## Documentation
 
-- `docs/architecture.md` â€” system architecture and data flow
-- `docs/data_sources.md` â€” approved PubMedQA/NCBI sources, exact query, and selection procedure
-- `docs/phase2_knowledge_graph.md` â€” graph schema, setup, ingestion, entities, vector index, and inspection queries
-- `docs/phase3_retrieval.md` â€” retrieval, graph expansion, ranking, generation, and comparison runner
-- `docs/phase4_evaluation.md` â€” evaluation dataset, metrics, results, reproducibility, and limitations
-- `docs/phase5_application.md` â€” Streamlit architecture, setup, operation, and limitations
-- `docs/decisions.md` â€” architecture decision records and version verification notes
+- `docs/knowledge_bytes.md` — architecture workflow overview and concise engineering knowledge bytes
+- `docs/architecture.md` — system architecture and data flow
+- `docs/data_sources.md` — approved PubMedQA/NCBI sources, exact query, and selection procedure
+- `docs/phase2_knowledge_graph.md` — graph schema, setup, ingestion, entities, vector index, and inspection queries
+- `docs/phase3_retrieval.md` — retrieval, graph expansion, ranking, generation, and comparison runner
+- `docs/phase4_evaluation.md` — evaluation dataset, metrics, results, reproducibility, and limitations
+- `docs/phase5_application.md` — Streamlit architecture, setup, operation, and limitations
+- `docs/decisions.md` — architecture decision records and version verification notes
 
 ## Git discipline
 
